@@ -89,17 +89,24 @@ export class ClarinetPlayer extends EventTarget {
     const timeline = makeTimeline(phrase, settings);
     await this.unlock(); await this.load();
     if (this.generation !== token) return;
-    const start = this.context.currentTime + 0.08;
-    for (const note of timeline.notes) this.schedule(note, start, settings.volume ?? 0.65);
-    this.state = 'playing'; this.emit('state', { state: 'playing', duration: timeline.duration });
+    const repeatCount = settings.repeatCount ?? 1;
+    if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 100) throw new Error('Choose 1 to 100 total plays.');
+    let repetition = 1, start = this.context.currentTime + 0.08;
+    const schedulePass = () => { for (const note of timeline.notes) this.schedule(note, start, settings.volume ?? 0.65); };
+    schedulePass();
+    this.state = 'playing'; this.emit('state', { state: 'playing', duration: timeline.duration, repetition, repeatCount });
     this.progressTimer = setInterval(() => {
       if (this.generation !== token) return;
-      const elapsed = Math.max(0, this.context.currentTime - start);
+      if (this.context.state !== 'running') { this.stop(); return; }
+      let elapsed = Math.max(0, this.context.currentTime - start);
+      if (elapsed >= timeline.duration + 0.2) {
+        if (repetition >= repeatCount) { this.stop(); return; }
+        repetition++; start = this.context.currentTime + 0.08; elapsed = 0;
+        schedulePass();
+      }
       const active = timeline.notes.find(n => elapsed >= n.start && elapsed < n.start + n.duration);
-      this.emit('progress', { elapsed, duration: timeline.duration, index: active?.index ?? -1 });
-      if (this.context.state !== 'running') this.stop();
+      this.emit('progress', { elapsed: Math.min(elapsed, timeline.duration), duration: timeline.duration, index: active?.index ?? -1, repetition, repeatCount });
     }, 70);
-    this.timer = setTimeout(() => { if (this.generation === token) this.stop(); }, (timeline.duration + 0.3) * 1000);
     return timeline;
   }
   schedule(note, baseStart, volume) {
