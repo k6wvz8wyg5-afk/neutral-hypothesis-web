@@ -4,13 +4,14 @@ import { prepareLesson, findProfile, proposeContours, DEFAULT_SETTINGS, getVaris
 import { ClarinetPlayer } from './audio.js';
 import { previewNativeBackup } from './native-backup.js';
 import { recognizeLocal, stopOCR } from './ocr.js';
+import { decodeSharedPDF, MAX_SHARED_PDF_TEXT } from './shared-pdf.js';
 import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
 
 const ACTIVITIES = ['varisai', 'song', 'alapana', 'kalpanaSwara'];
 const LABELS = { varisai: 'Varisais', song: 'Song', alapana: 'Alapana', kalpanaSwara: 'Kalpana swaram' };
 const DESCRIPTIONS = { varisai: 'Begin with the raga paths, then try a pattern.', song: 'Listen to a line, follow its swaras, then practise it yourself.', alapana: 'Explore the source sketches or a clearly labelled path study.', kalpanaSwara: 'Practise the source swaras, or a clearly labelled generated study.' };
 const root = document.querySelector('#app'), player = new ClarinetPlayer();
-const state = { store: null, catalog: [], lessons: [], lesson: null, files: [], view: 'library', draft: null, retainedDraft:null,preview: null, offlineReady: false, offlineVersion: null,pendingVersion:null, busy: false, currentPhrase: null, backup: null, backupURL:null, importPlan: null, recording: null, pending: [], audioURLs: [],captureExports:new Map(),captureDownloads:new Map(),captureError:null, lastRenderedView: null };
+const state = { store: null, catalog: [], lessons: [], lesson: null, files: [], view: 'library', draft: null, retainedDraft:null,sharedPDFText:'',preview: null, offlineReady: false, offlineVersion: null,pendingVersion:null, busy: false, currentPhrase: null, backup: null, backupURL:null, importPlan: null, recording: null, pending: [], audioURLs: [],captureExports:new Map(),captureDownloads:new Map(),captureError:null, lastRenderedView: null };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const jsonClone = value => JSON.parse(JSON.stringify(value));
 const cacheName = version => 'raga-practice-'+encodeURIComponent(new URL('../',import.meta.url).pathname)+'-'+version;
@@ -45,7 +46,22 @@ function offlineCard() {
 }
 function libraryView() {
   const cards = state.lessons.map(lesson => `<article class="card lesson-card"><div class="tags"><span class="tag">${esc(lesson.profile?.name || 'Raga to check')}</span>${lesson.nativeArchiveSHA256 ? '<span class="tag source">Native library import</span>' : ''}</div><h3>${esc(lesson.title)}</h3><p class="quiet">${(lesson.phrases ?? []).filter(p => p.activity === 'song').length} song choices · ${ACTIVITIES.filter(a => (lesson.phrases ?? []).some(p => p.activity === a)).length} activities</p><div class="button-row"><button class="button full" data-open="${esc(lesson.id)}">${lesson.currentActivity ? 'Continue practice' : 'Start practice'}</button></div></article>`).join('');
-  return `<main class="shell"><section class="hero"><div class="eyebrow">Your personal practice</div><h1>From your notes<br>to your next practice.</h1><p class="lead">Bring a song, choose its raga, and follow a simple journey: varisais, song, alapana and kalpana swaram.</p><div class="button-row">${button('＋ Add a song', 'add-song')}${button('Try a sample journey', 'try-sample', true)}</div></section>${state.retainedDraft?`<aside class="offline-card"><p class="quiet">You have an unfinished source draft. It is not saved yet; finish before closing this app.</p><button class="button secondary" id="resume-draft">Resume draft</button><button class="text-button" id="discard-draft">Discard unsaved draft</button></aside>`:''}${offlineCard()}<section><div class="section-top"><h2>Your songs</h2>${state.lessons.length ? `<span class="quiet">${state.lessons.length} saved on this device</span>` : ''}</div>${cards ? `<div class="cards">${cards}</div>` : `<div class="card empty"><p>Your library starts with one song.</p><p class="quiet small-spacer">Paste a note, add files, or import your native app backup.</p><button class="text-button" id="import-library">Import an existing library</button></div>`}</section><p class="backup-note">Your notes and files stay in this browser’s local library. Imported text and generated studies are drafts; compare them with your source. No lyrics-to-melody transcription.</p></main>`;
+  return `<main class="shell"><section class="hero"><div class="eyebrow">Your personal practice</div><h1>From your notes<br>to your next practice.</h1><p class="lead">Bring a song, choose its raga, and follow a simple journey: varisais, song, alapana and kalpana swaram.</p><div class="button-row">${button('＋ Add a song', 'add-song')}${button('Paste shared PDF', 'paste-shared-pdf', true)}${button('Try a sample journey', 'try-sample', true)}</div></section>${state.retainedDraft?`<aside class="offline-card"><p class="quiet">You have an unfinished source draft. It is not saved yet; finish before closing this app.</p><button class="button secondary" id="resume-draft">Resume draft</button><button class="text-button" id="discard-draft">Discard unsaved draft</button></aside>`:''}${offlineCard()}<section><div class="section-top"><h2>Your songs</h2>${state.lessons.length ? `<span class="quiet">${state.lessons.length} saved on this device</span>` : ''}</div>${cards ? `<div class="cards">${cards}</div>` : `<div class="card empty"><p>Your library starts with one song.</p><p class="quiet small-spacer">Paste a note, add files, or import your native app backup.</p><button class="text-button" id="import-library">Import an existing library</button></div>`}</section><p class="backup-note">Your notes and files stay in this browser’s local library. Imported text and generated studies are drafts; compare them with your source. No lyrics-to-melody transcription.</p></main>`;
+}
+function sharedPDFView() {
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><h1>Bring a PDF from Notes.</h1><p class="lead">In Notes, open the PDF attachment and share it to your Raga PDF shortcut. Return here and paste it.</p></section><section class="card"><button class="button" id="read-shared-pdf">Paste shared PDF</button><p class="quiet small-spacer">The PDF is read locally. Your browser may ask permission to paste.</p><details><summary>Set up the free Apple Shortcut once</summary><ol><li>In Shortcuts, create a shortcut named <strong>Raga PDF</strong>.</li><li>Enable <strong>Show in Share Sheet</strong>; accept PDFs.</li><li>Add <strong>Base64 Encode</strong> with <strong>Shortcut Input</strong>, set to Encode.</li><li>Add <strong>Copy to Clipboard</strong> using the encoded result. Enable <strong>Local Only</strong> if offered.</li></ol><p>Share the attachment itself: sharing the whole note may omit its PDFs. The shortcut copies one PDF; repeat for additional PDFs. No upload or signing renewal is required.</p></details><details><summary>Paste manually if clipboard permission is unavailable</summary><label for="shared-pdf-text">Encoded PDF from the shortcut</label><textarea id="shared-pdf-text" maxlength="${MAX_SHARED_PDF_TEXT}" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><button class="button secondary" id="use-shared-pdf">Use pasted PDF</button></details><p class="backup-note">Up to 16 MiB per PDF. The clipboard may sync to your other Apple devices unless Local Only is enabled. Source text outside the attachment is not included. iPhone share-sheet and clipboard operation still need device verification.</p></section></main>`;
+}
+function receiveSharedPDF(text) {
+  const file=decodeSharedPDF(text);
+  if(state.retainedDraft)throw new Error('Finish or discard your unfinished source draft before importing a shared PDF.');
+  startImport(false, file);state.sharedPDFText='';
+  toast('PDF received locally. Give it a song title, then prepare and review the reading.');
+}
+async function readSharedPDF() {
+  if(!navigator.clipboard?.readText){stopForNavigation();state.view='sharedPDF';render();throw new Error('Clipboard reading is unavailable. Expand Paste manually and paste the shortcut result there.');}
+  let text;
+  try{text=await navigator.clipboard.readText();}catch{stopForNavigation();state.view='sharedPDF';render();throw new Error('Paste permission was not granted. Expand Paste manually and paste the shortcut result there.');}
+  try{receiveSharedPDF(text);}catch(error){if(state.view==='library'){stopForNavigation();state.view='sharedPDF';render();}throw error;}
 }
 function draftFilesView(){return state.draft.files.map((f,i)=>`<div class="source-file"><span>${esc(f.name)} (${bytes(f.size)})</span><button class="text-button" type="button" data-remove-draft-file="${i}">Remove from draft</button></div>`).join('');}
 function importView() {
@@ -98,12 +114,14 @@ function offlineView() {
   return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">No Apple signing renewal</div><h1>Make room for offline practice.</h1><p class="lead">Connect once to download the app, then keep it on your Home Screen.</p></section><section class="card"><h2>${state.offlineReady ? 'Offline files are ready' : 'Download the complete app'}</h2><p class="quiet small-spacer">This includes the app, raga outlines, clarinet samples, PDF reader and local English/transliterated-text recognition. Your private library is saved separately on this device.</p><div class="button-row">${button(state.offlineReady ? 'Verify offline files' : 'Download for offline', 'download-offline')}${button('Request persistent storage', 'persist-storage', true)}</div><p class="quiet small-spacer" id="offline-progress" role="status"></p><div class="install-instructions"><details ${standalone ? '' : 'open'}><summary>${standalone ? 'Installed on your Home Screen' : 'Add to your iPhone Home Screen'}</summary><ol><li>Open the app’s HTTPS address in Safari.</li><li>Use Safari’s Share menu, then <strong>Add to Home Screen</strong> (open as a web app if offered).</li><li>Open the Home Screen icon while connected and finish <strong>Download for offline</strong> there too. Safari and the Home Screen app can have separate libraries.</li><li>Import your sources or restore your backup in that Home Screen app.</li></ol></details></div><p class="backup-note">A first download and a stable web address are required. This version supports 16 MiB per source file, 32 MiB total source media and 64 MiB encoded backups; maximum-size mobile operation remains unqualified. Browser/device storage can still be cleared; persistent storage is a request, not a guarantee. Keep a backup in Files.</p><p class="version-note">${state.offlineVersion ? `Offline package ${esc(state.offlineVersion)}` : 'Offline package not yet verified'}</p></section></main>`;
 }
 function render() {
+  if(state.lastRenderedView==='sharedPDF'&&document.querySelector('#shared-pdf-text'))state.sharedPDFText=document.querySelector('#shared-pdf-text').value;
   if(state.lastRenderedView===state.view&&state.draft&&((state.view==='import'&&document.querySelector('#note-text'))||(state.view==='preview'&&document.querySelector('#review-text'))))captureDraft();
   const sameView=state.lastRenderedView===state.view, expanded=sameView?[...root.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent):[],focusID=sameView?document.activeElement?.id:null;
   state.lastRenderedView=state.view;
-  root.innerHTML = header() + ({ library: libraryView, import: importView, preview: previewView, journey: journeyView, backup: backupView, offline: offlineView }[state.view] ?? libraryView)();
+  root.innerHTML = header() + ({ library: libraryView, import: importView, preview: previewView, journey: journeyView, backup: backupView, offline: offlineView, sharedPDF: sharedPDFView }[state.view] ?? libraryView)();
   for(const detail of root.querySelectorAll('details'))if(expanded.includes(detail.querySelector('summary')?.textContent))detail.open=true;
   bindCommon(); bindView();
+  if(state.view==='sharedPDF')document.querySelector('#shared-pdf-text').value=state.sharedPDFText;
   if(focusID)document.getElementById(focusID)?.focus({preventScroll:true});
   if (state.view === 'journey') { document.querySelector('#listen')?.classList.add('listen'); updatePlayerState(); }
 }
@@ -129,8 +147,9 @@ async function openLesson(id) {
   state.lesson=normalizeLessonView(state.lesson);
   state.files = await state.store.getFiles(id); state.pending=await readPendingCaptures(); state.view = 'journey'; render(); window.scrollTo(0, 0);
 }
-function startImport(existing = false) {
+function startImport(existing = false, sharedFile = null) {
   stopForNavigation(); if(state.retainedDraft&&(state.retainedDraft.existing!==existing||(existing&&state.retainedDraft.lessonID!==state.lesson.id))){toast('Finish your retained source draft first. Open Your songs and choose Resume draft.',true);return;} state.draft = state.retainedDraft&&state.retainedDraft.existing===existing&&(!existing||state.retainedDraft.lessonID===state.lesson.id) ? state.retainedDraft : { title: existing ? state.lesson.title : '', originalText: existing ? state.lesson.originalText : '', ragaName: '',reviewText:existing?state.lesson.sourceText??null:null,reviewExtraction:existing?state.lesson.extraction??null:null, files: [], existing, lessonID:existing?state.lesson.id:null,useOCR: true };
+  if(sharedFile){state.draft.files=[sharedFile];state.draft.title='';}
   state.preview = null; state.view = 'import'; render(); window.scrollTo(0, 0);
 }
 function captureDraft() {
@@ -371,7 +390,11 @@ function bindCommon() {
   bind('back-library', () => action(library)); bind('download-offline', () => action(verifyOffline)); bind('offline-check', () => action(verifyOffline));
 }
 function bindView() {
-  if (state.view === 'library') {
+  if(state.view === 'sharedPDF'){
+    bind('read-shared-pdf',()=>action(readSharedPDF));
+    bind('use-shared-pdf',()=>action(()=>receiveSharedPDF(document.querySelector('#shared-pdf-text').value)));
+  } else if (state.view === 'library') {
+    bind('paste-shared-pdf',()=>action(readSharedPDF));
     bind('resume-draft',()=>action(async()=>{const draft=state.retainedDraft;if(draft.existing&&state.lesson?.id!==draft.lessonID)await openLesson(draft.lessonID);state.draft=draft;state.view='import';render();}));
     bind('discard-draft',()=>{if(confirm('Discard only this unsaved draft? Your saved songs and original files stay unchanged.')){state.retainedDraft=null;state.draft=null;render();}});bind('add-song', () => action(()=>startImport())); bind('try-sample', () => action(sampleJourney));
     bind('import-library', () => action(async()=>{stopForNavigation();if(state.backupURL)URL.revokeObjectURL(state.backupURL);state.backupURL=null;state.backup=null;state.importPlan=null;state.pending=await readPendingCaptures();state.view='backup';render();document.querySelector('details').open=true;}));
