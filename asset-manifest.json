@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "3772bbc4b51c753b",
-  "totalBytes": 31881276,
+  "version": "6b40e46e44bd103e",
+  "totalBytes": 31884508,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -55,8 +55,8 @@
     },
     {
       "url": "assets/foundation-lessons.json",
-      "bytes": 86653,
-      "sha256": "6d5e8750544ec907e2040d00c05854df460c34fb41d66e240284e7a2db170901"
+      "bytes": 86252,
+      "sha256": "66eec3698c4c6ba5df474b809d3bad11c9a1efaf67114c8368c977051e6d9d99"
     },
     {
       "url": "assets/icon-192.png",
@@ -85,13 +85,13 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 88760,
-      "sha256": "d7a0de750ea8c686c14cb5fbdf4774d4b71b149a46dff32abbe84f39e692ff91"
+      "bytes": 90116,
+      "sha256": "966f90d86562dc66717a5f4caf8aac6e9f3cf3131da25f6c5dcb4679d5e71da3"
     },
     {
       "url": "js/audio.js",
-      "bytes": 9088,
-      "sha256": "de3b0b1d20c7f0999e7146db302f19ae35a3a49a3bb3fabc26a887456b69aa63"
+      "bytes": 9528,
+      "sha256": "ce579bae9683516c7cf75a7006baad05c760a77d956aa664b0a45d088f061c1a"
     },
     {
       "url": "js/caf.js",
@@ -100,8 +100,8 @@
     },
     {
       "url": "js/foundation-lessons.js",
-      "bytes": 6295,
-      "sha256": "94a86731bdd0cd1068dd606cf37dfe2dd658700e40922ba3206c7bcc801173e2"
+      "bytes": 8132,
+      "sha256": "6fcb3c8c6260f0edc5443b5c6ddd23a8e858a92d8bc37e6197170874bba3f976"
     },
     {
       "url": "js/import.js",

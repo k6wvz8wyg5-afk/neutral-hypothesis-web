@@ -1,6 +1,11 @@
 import {findProfile,parseNotation,DEFAULT_SETTINGS} from './music.js';
 export const FOUNDATION_FAMILIES={sarali:'Sarali varisais',janta:'Janta varisais',dhatu:'Dhatu varisais',mandrasthayi:'Mandrasthayi · lower register',melsthayi:'Melsthayi · upper register',alankaram:'Alankarams'};
 const aliases={s:'S',r:'R1',g:'G3',m:'M1',p:'P',d:'D1',n:'N3'};
+export function foundationNoteLabel(event){
+ if(event.kind==='hold')return ',';
+ if(event.kind==='rest')return '—';
+ const letter=event.name[0].toLowerCase();return event.octave>0?letter.toUpperCase():letter+(event.octave<0?'.'.repeat(-event.octave):'');
+}
 export function sourceTokens(row){
  const tokens=row.match(/[srgmpdnSRGMPDN]\.?|,/g)??[];
  if(tokens.join('')!==row.replace(/\s/g,''))throw new Error('Unsupported foundation source notation.');
@@ -47,3 +52,25 @@ export const FOUNDATION_GUIDE=[
  ['Alankarams','Each exercise uses its own tala and anga grouping. The supplied collection includes Dhruva, Matya, Rupaka, Jhampa, Triputa, Ata, Eka and two Sankeerna Eka versions.'],
  ['Further practice','The supplied notes propose other vowels, gamakas, ragas, nadais and off-beat entries after the basics. These require the relevant raga paths, timing and teacher guidance; selecting a family does not automatically create those advanced interpretations.']
 ];
+
+const LEGACY_RANGE_WARNINGS=[
+ 'Upper Pa (~1108.73Hz atCsharp4) exceeds preferred Gsharp5. No folding/deletion.',
+ 'Lower M1 (~185Hz atCsharp4) is below preferred Gsharp3–Gsharp5 range. No folding/deletion.'
+];
+export function repairFoundationRangeWarnings(lesson){
+ if(!['mandrasthayi','melsthayi'].includes(lesson.foundationFamily))return {lesson,changed:false};
+ const next=structuredClone(lesson);let changed=false;
+ for(const phrase of next.phrases??[]){
+  if(phrase.foundationExercise!==5||phrase.foundationFamily!==lesson.foundationFamily)continue;
+  const flags=phrase.sourceFlags??[],kept=flags.filter(f=>!LEGACY_RANGE_WARNINGS.includes(typeof f==='string'?f:f.issue));
+  if(kept.length!==flags.length){phrase.sourceFlags=kept;changed=true;}
+  for(const warning of LEGACY_RANGE_WARNINGS)if(phrase.source?.includes(warning)){phrase.source=phrase.source.replace('Row 3, slot 7: '+warning,'').replace(warning,'').trim();changed=true;}
+ }
+ const issues=next.issues??[],kept=issues.filter(i=>!LEGACY_RANGE_WARNINGS.some(w=>i.includes(w)));if(kept.length!==issues.length){next.issues=kept;changed=true;}
+ return {lesson:changed?next:lesson,changed};
+}
+export function foundationRange(phrase,settings){
+ const hz=(phrase?.events??[]).filter(e=>e.kind==='pitch').map(e=>settings.tonicHz*2**((e.cents+1200*e.octave)/1200));
+ if(!hz.length||hz.some(n=>!Number.isFinite(n)))return null;
+ const low=Math.min(...hz),high=Math.max(...hz);return {low,high,outsidePreference:!!settings.range&&(low<settings.range[0]||high>settings.range[1]),outsideInstrument:low<100||high>1400};
+}

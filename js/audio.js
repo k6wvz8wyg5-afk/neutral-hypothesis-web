@@ -91,21 +91,28 @@ export class ClarinetPlayer extends EventTarget {
     if (this.generation !== token) return;
     const repeatCount = settings.repeatCount ?? 1;
     if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 100) throw new Error('Choose 1 to 100 total plays.');
-    let repetition = 1, start = this.context.currentTime + 0.08;
-    const schedulePass = () => { for (const note of timeline.notes) this.schedule(note, start, settings.volume ?? 0.65); };
-    schedulePass();
-    this.state = 'playing'; this.emit('state', { state: 'playing', duration: timeline.duration, repetition, repeatCount });
+    const start = this.context.currentTime + 0.08, totalDuration = timeline.duration * repeatCount;
+    let scheduled = 0;
+    const fill = () => {
+      const horizon = this.context.currentTime + 0.25;
+      while (scheduled < repeatCount && start + scheduled * timeline.duration <= horizon) {
+        const passStart = start + scheduled * timeline.duration;
+        for (const note of timeline.notes) this.schedule(note, passStart, settings.volume ?? 0.65);
+        scheduled++;
+      }
+    };
+    fill();
+    this.state = 'playing'; this.emit('state', { state: 'playing', duration: timeline.duration, totalDuration, repetition:1, repeatCount });
     this.progressTimer = setInterval(() => {
       if (this.generation !== token) return;
       if (this.context.state !== 'running') { this.stop(); return; }
-      let elapsed = Math.max(0, this.context.currentTime - start);
-      if (elapsed >= timeline.duration + 0.2) {
-        if (repetition >= repeatCount) { this.stop(); return; }
-        repetition++; start = this.context.currentTime + 0.08; elapsed = 0;
-        schedulePass();
-      }
+      const totalElapsed = Math.max(0, this.context.currentTime - start);
+      if (totalElapsed >= totalDuration + 0.2) { this.stop(); return; }
+      fill();
+      const repetition = Math.min(repeatCount, Math.floor(totalElapsed / timeline.duration) + 1);
+      const elapsed = Math.min(timeline.duration, totalElapsed - (repetition - 1) * timeline.duration);
       const active = timeline.notes.find(n => elapsed >= n.start && elapsed < n.start + n.duration);
-      this.emit('progress', { elapsed: Math.min(elapsed, timeline.duration), duration: timeline.duration, index: active?.index ?? -1, repetition, repeatCount });
+      this.emit('progress', { elapsed, totalElapsed, duration: timeline.duration, totalDuration, index: active?.index ?? -1, repetition, repeatCount });
     }, 70);
     return timeline;
   }
@@ -117,7 +124,7 @@ export class ClarinetPlayer extends EventTarget {
     source.buffer = sample.buffer; source.loop = true; source.loopStart = sample.loopStart; source.loopEnd = sample.loopEnd;
     // SF2 correction is the tuning applied to playback, not the measured offset.
     const sampleHz = 440 * 2 ** ((sample.rootKey - 69 - sample.pitchCorrection / 100) / 12);
-    const rate = note.hz / sampleHz, at = baseStart + note.start, end = at + note.duration;
+    const rate = note.hz / sampleHz, at = baseStart + note.start, end = at + note.duration, release = Math.min(0.15, note.duration / 4);
     source.playbackRate.setValueAtTime(rate, at);
     if (note.event.contour) {
       for (const [index, point] of note.event.contour.entries()) {
@@ -129,9 +136,9 @@ export class ClarinetPlayer extends EventTarget {
     gain.gain.setValueAtTime(0, at);
     gain.gain.linearRampToValueAtTime(volume, at + Math.min(0.008, note.duration / 4));
     gain.gain.setValueAtTime(volume, end);
-    gain.gain.linearRampToValueAtTime(0, end + 0.15);
+    gain.gain.linearRampToValueAtTime(0, end + release);
     source.connect(gain).connect(this.context.destination);
-    source.start(at); source.stop(end + 0.16);
+    source.start(at); source.stop(end + release + 0.01);
     this.voices.push({ source, gain });
     source.onended = () => { source.disconnect(); gain.disconnect(); this.voices = this.voices.filter(v => v.source !== source); };
   }

@@ -2840,12 +2840,6 @@
           "slot": 1,
           "literal": "d",
           "issue": "Middle d starts row rather than s in analogous returns; possible source typo. Literal retained."
-        },
-        {
-          "row": 3,
-          "slot": 7,
-          "literal": "m.",
-          "issue": "Lower M1 (~185Hz atCsharp4) is below preferred Gsharp3\u2013Gsharp5 range. No folding/deletion."
         }
       ]
     },
@@ -3732,14 +3726,7 @@
       "ragaBasis": "User/app foundation setting; not upper-page declaration",
       "sourceBPM": null,
       "sourceBPMContext": null,
-      "flags": [
-        {
-          "row": 3,
-          "slot": 7,
-          "literal": "P",
-          "issue": "Upper Pa (~1108.73Hz atCsharp4) exceeds preferred Gsharp5. No folding/deletion."
-        }
-      ]
+      "flags": []
     }
   ]
 }
