@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "sourceBankSHA256": "384228e34ac5c209201c30cb7d42dda72629e326edd96ddafbc0075f60ea3bc4",
+  "licence": "CC0-1.0",
+  "records": [
+    {
+      "url": "assets/clarinet/58.wav",
+      "rootKey": 58,
+      "pitchCorrection": -1,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "dae6484899fda09a00f5ddb0309be88a9d4de6172959739cdd4485931967e84a"
+    },
+    {
+      "url": "assets/clarinet/62.wav",
+      "rootKey": 62,
+      "pitchCorrection": -1,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "5f24e126c9927522d74a311d9195cd877f9446e56ead70398ffd1cebd128a1a0"
+    },
+    {
+      "url": "assets/clarinet/65.wav",
+      "rootKey": 65,
+      "pitchCorrection": -5,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "81a00edbdcbae115346336e7b5dda9e5b64a2fbbcf694da974cec6c9ca287c46"
+    },
+    {
+      "url": "assets/clarinet/70.wav",
+      "rootKey": 70,
+      "pitchCorrection": -2,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "3a7ed450cd3cdd94b6473b2aa0ea8301d744a71dd16a6487c642095ebb7df4f7"
+    },
+    {
+      "url": "assets/clarinet/74.wav",
+      "rootKey": 74,
+      "pitchCorrection": -2,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "c21f7700387387e613edc26c876b5ff74a213202ef08a5ecec92d728e5a0141d"
+    },
+    {
+      "url": "assets/clarinet/77.wav",
+      "rootKey": 77,
+      "pitchCorrection": -3,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "0d9e5f15368caf2978fc689afff5dc0ce9cbb30c415694eba8c9fb99cc8f6188"
+    },
+    {
+      "url": "assets/clarinet/82.wav",
+      "rootKey": 82,
+      "pitchCorrection": -2,
+      "loopStart": 1.36,
+      "loopEnd": 2.2999773242630384,
+      "sampleRate": 44100,
+      "frames": 101429,
+      "sha256": "9e662187bd627ff1bf84b5e42fb2c1550df1d9b9118fe658c76b2177c20b4be0"
+    }
+  ],
+  "quality": "Same bundled clarinet candidate as native app; musical quality unqualified. WAV PCM preserves exact sample bytes and loop positions; Web Audio renderer is new."
+}

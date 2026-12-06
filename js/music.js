@@ -1,0 +1,512 @@
+// Local deterministic draft preparation, ported from the native music core.
+// A nominal scale or designed contour is never a performance transcription.
+export const DEFAULT_SETTINGS = Object.freeze({ tonicHz: 277.18, bpm: 60, count: 6, range: [207.65, 830.61], timingConfirmed: false });
+export const SWARA_CENTS = Object.freeze({ S: 0, R1: 100, R2: 200, R3: 300, G1: 200, G2: 300, G3: 400, M1: 500, M2: 600, P: 700, D1: 800, D2: 900, D3: 1000, N1: 900, N2: 1000, N3: 1100 });
+export const VARISAI_CHOICES = Object.freeze([
+  { id: 'ascendingDescending', name: 'Ascending / descending', detail: 'Walk both declared paths.' },
+  { id: 'sarali', name: 'Sarali-style', detail: 'Overlapping groups of up to four path notes.' },
+  { id: 'jantai', name: 'Jantai-style', detail: 'Repeat each path note twice.' },
+  { id: 'dhattu', name: 'Dhattu-style', detail: 'Skip and return: positions 1, 3, 2, 3.' },
+  { id: 'upperRegister', name: 'Upper register', detail: 'Upper Sa to upper Pa and back, when declared and within range.' },
+  { id: 'lowerRegister', name: 'Lower register', detail: 'Lower Pa to middle Sa and back, when declared and within range.' },
+  { id: 'alankara', name: 'Alankara-style', detail: 'Path groups 1, 2, 3, 4, 3, 2, 1; not a numbered guru lesson.' }
+]);
+const clone = value => structuredClone(value);
+const uuid = () => globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const key = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+const label = note => note.name + (note.octave > 0 ? "'".repeat(note.octave) : '.'.repeat(-note.octave));
+const position = note => note.cents + 1200 * note.octave;
+const frequency = (note, tonic) => tonic * 2 ** (position(note) / 1200);
+const metadataKeys = new Set(['raga', 'ragam', 'raagam', 'arohanam', 'arohana', 'ascending', 'ascending path', 'scale ascending', 'avarohanam', 'avarohana', 'descending', 'descending path', 'scale descending', 'mela', 'melakarta', 'melakartha', 'melakarta number', 'melakartha number', 'mela number', 'bpm', 'tempo', 'tala', 'talam', 'sruti', 'tonic', 'page', 'teacher', 'guru', 'bani', 'version', 'source version', 'composer', 'literal source metadata']);
+const ascentKeys = new Set(['arohanam', 'arohana', 'ascending', 'ascending path', 'scale ascending']);
+const descentKeys = new Set(['avarohanam', 'avarohana', 'descending', 'descending path', 'scale descending']);
+const ragaKeys = new Set(['raga', 'ragam', 'raagam']);
+const melaKeys = new Set(['mela', 'melakarta', 'melakartha', 'melakarta number', 'melakartha number', 'mela number']);
+function field(line) {
+  const match = line.match(/^(.+?)(?:[:：=＝]| [—–-] )(.*)$/);
+  return match ? { key: match[1].trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' '), value: match[2].trim() } : null;
+}
+// The extractor uses the same reserved-key parser as the consumer, so original
+// file text cannot masquerade as transport metadata through another delimiter.
+export function isReservedImportMetadataLine(line) {
+  const parsed = field(String(line));
+  return Boolean(parsed && ['imported file', 'imported page'].includes(parsed.key));
+}
+// Saved scale fallback is allowed only when the original material declares no
+// identity/path at all. Empty declaration values still prevent silent fallback.
+// Match all JavaScript/source-text line terminators; raw file/page strings are
+// retained separately, while the prepared reading uses normalized boundaries.
+export function sourceLines(sourceText) {
+  return String(sourceText ?? '').split(/\r\n?|\n|\u2028|\u2029/);
+}
+export function profileDeclarations(sourceText) {
+  const hasDeclarations = sourceLines(sourceText).some(line => {
+    const parsed = field(line);
+    return Boolean(parsed && (ragaKeys.has(parsed.key) || melaKeys.has(parsed.key) || ascentKeys.has(parsed.key) || descentKeys.has(parsed.key)));
+  });
+  return { hasDeclarations };
+}
+export function normalizedSettings(value = {}) {
+  const settings = { ...DEFAULT_SETTINGS, speed: 1, ...value, range: value.range === null ? null : [...(value.range ?? DEFAULT_SETTINGS.range)] };
+  if (!Number.isFinite(settings.tonicHz) || settings.tonicHz < 20 || settings.tonicHz > 2000) throw new Error('Choose a tonic from 20 to 2000 Hz.');
+  if (!Number.isFinite(settings.bpm) || settings.bpm < 20 || settings.bpm > 400) throw new Error('Choose a tempo from 20 to 400 BPM.');
+  if (!Number.isFinite(settings.speed) || settings.speed < 0.25 || settings.speed > 4) throw new Error('Choose a speed from 0.25× to 4×.');
+  if (!Number.isInteger(settings.count) || settings.count < 1 || settings.count > 128) throw new Error('Choose a count from 1 to 128.');
+  if (settings.range && (settings.range.length !== 2 || !settings.range.every(Number.isFinite) || settings.range[0] < 20 || settings.range[1] > 8000 || settings.range[0] >= settings.range[1])) throw new Error('Choose a finite, ordered practice range.');
+  settings.timingConfirmed = false;
+  return settings;
+}
+export function findProfile(name, catalog = []) {
+  if (!String(name ?? '').trim()) return null;
+  const text = String(name).trim();
+  const numeric = text.match(/^(?:(?:melakarta|melakartha|mela)[\s:#-]*)?(\d{1,2})$/i);
+  if (numeric) return catalog.find(p => p.melakarta === Number(numeric[1])) ?? null;
+  const annotation = text.match(/\s*\((?:melakarta|melakartha|mela)[\s:#-]*(\d{1,2})\)\s*$/i);
+  const base = annotation ? text.slice(0, annotation.index) : text;
+  let match = catalog.find(p => key(p.name) === key(base) || (p.aliases ?? []).some(a => key(a) === key(base))) ?? null;
+  if (!match && /\([^()]+\)$/.test(base)) {
+    const parts = base.match(/^(.+?)\(([^()]+)\)$/);
+    const outside = parts && catalog.find(p => key(p.name) === key(parts[1]) || (p.aliases ?? []).some(a => key(a) === key(parts[1])));
+    const inside = parts && catalog.find(p => key(p.name) === key(parts[2]) || (p.aliases ?? []).some(a => key(a) === key(parts[2])));
+    if (outside && outside === inside) match = outside;
+  }
+  if (match && annotation) {
+    const parent = catalog.find(p => p.melakarta === Number(annotation[1]));
+    if (!parent || (match.melakarta ? match.melakarta !== parent.melakarta : !match.swaras.every(n => parent.swaras.some(p => p.name === n.name)))) return null;
+  }
+  return match;
+}
+function validateProfile(profile) {
+  if (!profile || typeof profile.name !== 'string' || !profile.name.trim() || !Array.isArray(profile.swaras) || !Array.isArray(profile.ascending) || !Array.isArray(profile.descending)) throw new Error('Save both raga paths and explicit swara variants first.');
+  const names = new Set();
+  for (const note of profile.swaras) {
+    if (!(Object.hasOwn(SWARA_CENTS, note.name)) || !Number.isFinite(note.cents) || Math.abs(note.cents) > 1200 || names.has(note.name)) throw new Error('Raga pitches are invalid or ambiguous.');
+    names.add(note.name);
+  }
+  for (const path of [profile.ascending, profile.descending]) {
+    if (!path.length || path.length > 256) throw new Error('Raga paths need 1–256 positions.');
+    for (const note of path) if (!names.has(note.name) || !Number.isInteger(note.octave) || note.octave < (profile.minimumOctave ?? -1) || note.octave > (profile.maximumOctave ?? 1) || note.cents !== profile.swaras.find(n => n.name === note.name).cents) throw new Error('Every path note needs its declared pitch and register.');
+  }
+  // No web implementation of arbitrary native context-rule objects is claimed.
+  if (profile.contextRules?.length) throw new Error('This profile includes contextual restrictions that the web version cannot validate yet; preparation is stopped rather than ignoring them.');
+  return profile;
+}
+export function notationTokens(text) {
+  return String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean).flatMap(token => {
+    const normalized = token.replaceAll('₁', '1').replaceAll('₂', '2').replaceAll('₃', '3').replaceAll('’', "'");
+    if (/^(?:[SRGMPDNsrgmpdn][123]?['′.]*|[;,_-])+$/.test(normalized)) return normalized.match(/[SRGMPDNsrgmpdn][123]?['′.]*|[;,_-]/g);
+    return [normalized];
+  });
+}
+function isInitialsProse(text, tokens, candidates) {
+  // Dotted single-letter initials mixed with ordinary words are not a scored row.
+  // Pure dotted notes and rows containing explicit variants still use the parser.
+  const rawWords = text.trim().split(/\s+/);
+  const ordinaryName = word => /^[A-Z][a-z][A-Za-z'-]+[,.!?]?$/.test(word);
+  if (/^(?:Dr|Mr|Ms|Mrs)\.$/i.test(rawWords[0] ?? '') && rawWords.slice(1).some(ordinaryName) && !rawWords.some(word => /^[SRGMPDN][123](?:['′.]|:|$)/.test(word))) return true;
+  const words = tokens.filter(token => !candidates.includes(token));
+  const initialOnly = candidates.length >= 2 && candidates.every(token => /^[A-Z]\.$/.test(token));
+  if (candidates.length === 1 && /^[A-Z]\.$/.test(candidates[0]) && words.some(ordinaryName)) return true;
+  if (initialOnly && words.some(word => /^[A-Za-z][A-Za-z'-]+[,.!?]?$/.test(word) && /[a-z]/.test(word))) return true;
+  return !/[SRGMPDN][123]/.test(text) && /^(?:[A-Za-z][A-Za-z'-]+\s+)*(?:[A-Z]\.\s*){2,}[A-Z][a-z]{2}[A-Za-z]*(?:\s+[A-Za-z][A-Za-z'-]+)*[,.]?$/.test(text);
+}
+function looksLikeNotation(text) {
+  const tokens = notationTokens(text);
+  const candidates = tokens.filter(t => /^(?:[SRGMPDNsrgmpdn](?:[\d?]|['′.:]|$)|[;,_-](?::|$)|~)/.test(t));
+  return !isInitialsProse(text, tokens, candidates) && candidates.length > 0 && (candidates.length >= 2 || tokens.length === 1 || (tokens.length === 2 && candidates.includes(tokens[0])));
+}
+function containsUnsupportedNotation(text) {
+  // Trailing annotations do not make a swara prefix safe to ignore.
+  const tokens = String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean);
+  const native = new Set(['స','రి','రే','గ','మ','ప','ద','ధ','ని','సా','ஸ','ஸா','ச','சா','ரி','க','ம','ப','த','நி','स','सा','रि','रे','ग','म','प','ध','नि','नी','സ','സാ','രി','രെ','ഗ','മ','പ','ധ','നി','સ','સા','રિ','રે','ગ','મ','મા','પ','ધ','નિ','ની','ಸ','ರಿ','ಗ','ಮ','ಪ','ದ','ನಿ','স','রি','গ','ম','প','ধ','নি','С','Р','Г','М','П','Д','Н']);
+  const bare = token => token.split(/[:'′’._^]/)[0].replace(/[123₁₂₃]$/, '');
+  const nativeCount = tokens.filter(t => native.has(bare(t))).length;
+  if (tokens.length >= 2 && native.has(bare(tokens[0])) && native.has(bare(tokens[1]))) return true;
+  if (nativeCount && (nativeCount >= 2 || tokens.length <= 2) && tokens.every(t => native.has(bare(t)) || ['_', '-', ';', ',', '?'].includes(bare(t)))) return true;
+  return tokens.some(t => {
+    const decomposed = t.normalize('NFD');
+    return /^[SRGMPDNsrgmpdn][\u0307\u0323]/.test(decomposed) && /^[SRGMPDNsrgmpdn][\u0307\u0323\d.:/'′’]*$/.test(decomposed);
+  });
+}
+function containsUnsupportedLatinSyllables(text) {
+  // Detection only: syllable names do not establish variants or register.
+  const row = String(text).replace(/\s*\([^)]*\)\s*$/, '').replaceAll('|', ' ').trim();
+  const tokens = row.split(/\s+/).filter(Boolean);
+  const syllable = /^(?:sa|saa|ri|re|ga|ma|pa|da|dha|ni)(?:[123₁₂₃])?(?:['′’.]*)(?::\d+(?:\/\d+)?)?$/i;
+  return tokens.length > 0 && tokens.some(t => syllable.test(t)) && tokens.every(t => syllable.test(t) || /^[;,_-]$/.test(t));
+}
+export function parseNotation(text, profile = null, { sourceConvention = true } = {}) {
+  const tokens = notationTokens(text), events = [], issues = [];
+  const notes = profile?.swaras ?? Object.entries(SWARA_CENTS).map(([name, cents]) => ({ name, cents }));
+  let previous = null;
+  for (const token of tokens) {
+    const problem = message => { issues.push(`${token}: ${message}`); previous = null; };
+    if (token.startsWith('~')) {
+      if (!previous || !events.length || token.length < 2) { problem('Expression needs a preceding pitch; original mark is retained in source.'); continue; }
+      (events.at(-1).expressions ??= []).push(token);
+      continue;
+    }
+    const m = token.match(/^([^:]+)(?::(\d+)(?:\/(\d+))?)?$/);
+    if (!m) { problem('Unsupported token; no partial row was played.'); continue; }
+    const numerator = m[2] ? Number(m[2]) : 1, denominator = m[3] ? Number(m[3]) : 1, beats = numerator / denominator;
+    if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator) || denominator < 1 || denominator > 1_000_000 || !Number.isFinite(beats) || beats < 1 / 1024 || beats > 128) { problem('Duration must be 1/1024–128 beats with denominator at most 1000000.'); continue; }
+    const suffix = m[1].match(/['′.]+$/)?.[0] ?? '';
+    if (suffix.includes('.') && /['′]/.test(suffix)) { problem('Upper and lower register marks cannot be mixed.'); continue; }
+    let name = suffix ? m[1].slice(0, -suffix.length) : m[1];
+    const octave = suffix.includes('.') ? -suffix.length : suffix.length;
+    if (sourceConvention && [';', ',', '-'].includes(name)) name = '_';
+    if (name === '_') {
+      if (octave) { problem('Rests have no register.'); continue; }
+      events.push({ id: uuid(), kind: 'rest', beats }); previous = null; continue;
+    }
+    if (name === '-') {
+      if (!previous || octave) { problem('A hold needs a preceding pitch.'); continue; }
+      events.push({ id: uuid(), kind: 'hold', beats, name: previous.name, cents: previous.cents, octave: previous.octave }); continue;
+    }
+    if (/^[srgmpdn]/.test(name)) { problem('Lowercase register is ambiguous; use uppercase swaras and explicit dot/apostrophe registers.'); continue; }
+    if (['R', 'G', 'M', 'D', 'N'].includes(name)) {
+      const matches = profile ? notes.filter(n => n.name.startsWith(name)) : [];
+      if (matches.length === 1) name = matches[0].name;
+      else { problem('Choose an explicit swara variant or resolve the raga.'); continue; }
+    }
+    const matches = notes.filter(n => n.name === name);
+    if (matches.length !== 1) { problem('Swara is missing or ambiguous in the selected profile.'); continue; }
+    if (octave < (profile?.minimumOctave ?? -8) || octave > (profile?.maximumOctave ?? 8)) { problem('Register is outside the selected profile.'); continue; }
+    previous = { name, cents: matches[0].cents, octave };
+    events.push({ id: uuid(), kind: 'pitch', ...previous, beats });
+  }
+  return { events: issues.length ? [] : events, issues, originalNotation: String(text), canPlay: !issues.length && events.some(e => e.kind === 'pitch') };
+}
+function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
+  const fields = lines.map(field).filter(Boolean);
+  const names = fields.filter(f => ragaKeys.has(f.key)).map(f => f.value);
+  const melaLabels = fields.filter(f => melaKeys.has(f.key)).map(f => f.value);
+  const sourceProfiles = names.map(n => findProfile(n, catalog));
+  const melaProfiles = melaLabels.map(n => findProfile(n, catalog)).filter(p => p?.melakarta);
+  const noticeBlockedOverride = () => { if (explicit || nameOverride) issues.push('Selected raga override was not applied because source Mela metadata is invalid or contradictory. Correct or remove that Mela declaration in the prepared-source review text, then reprepare; the original source remains retained.'); };
+  if (melaLabels.length && (melaProfiles.length !== melaLabels.length || new Set(melaProfiles.map(p => p.name)).size !== 1)) {
+    issues.push('Melakarta metadata is invalid or conflicting. Raga-dependent generation stopped; explicit numbered notes remain available.'); noticeBlockedOverride(); return null;
+  }
+  if (sourceProfiles.some(p => p && melaProfiles.some(m => p.melakarta ? m.melakarta !== p.melakarta : !p.swaras.every(n => m.swaras.some(parentNote => parentNote.name === n.name))))) {
+    issues.push('Raga and Melakarta metadata conflict: the supplied parent is incompatible with the named nominal outline. Raga-dependent generation stopped; explicit numbered notes remain available.'); noticeBlockedOverride(); return null;
+  }
+  if (melaProfiles.length && sourceProfiles.some(p => p && !p.melakarta)) issues.push('Supplied Mela is compatible with the nominal swara set only; compatibility does not verify a unique janya parent or raga grammar.');
+  if (names.some(n => !n.trim())) {
+    issues.push('The imported raga name is blank. Select the intended profile before using declared paths; no named raga was invented.');
+    if (!explicit && !nameOverride) return null;
+  }
+  const noticeBypassedPaths = () => { if (fields.some(f => ascentKeys.has(f.key) || descentKeys.has(f.key))) issues.push('Selected profile override bypassed imported ascending/descending path declarations. Selected saved/catalog paths were used; original path text remains retained and any difference is unverified.'); };
+  if (explicit) {
+    noticeBypassedPaths();
+    if (lines.map(field).filter(Boolean).some(f => ragaKeys.has(f.key) && key(f.value) !== key(explicit.name))) issues.push('Selected explicit profile overrides imported raga metadata; source remains unverified.');
+    return clone(validateProfile(explicit));
+  }
+  if (nameOverride) {
+    const p = findProfile(nameOverride, catalog);
+    if (!p) { issues.push(`Selected raga “${nameOverride}” is not in the nominal catalog; provide explicit paths.`); return null; }
+    noticeBypassedPaths();
+    if (names.some(n => findProfile(n, catalog)?.name !== p.name)) issues.push('Selected raga overrides imported metadata; compare it with your original source.');
+    return clone(validateProfile(p));
+  }
+  if (new Set(names.map(n => findProfile(n, catalog)?.name ?? (key(n)||String(n).trim()))).size > 1) { issues.push('More than one raga is declared. Select the intended profile before generating exercises.'); return null; }
+  let nominal = sourceProfiles[0] ?? null;
+  if (!names.length && melaLabels.length) {
+    if (melaProfiles.length !== melaLabels.length || new Set(melaProfiles.map(p => p.name)).size !== 1) issues.push('Melakarta metadata is invalid or conflicting.');
+    else nominal = melaProfiles[0];
+  }
+  const up = fields.filter(f => ascentKeys.has(f.key)), down = fields.filter(f => descentKeys.has(f.key));
+  if (up.length || down.length) {
+    if (!up.length || !down.length) { issues.push('Both ascending and descending paths are needed; none was guessed.'); return null; }
+    function path(value, ascending) {
+      const tokens = notationTokens(value); if (tokens.length > 256) return null;
+      let normalized = tokens.map((t, i) => {
+        if (t === 'S' && nominal && (i === 0 || i === tokens.length - 1)) return (ascending ? i === tokens.length - 1 : i === 0) ? "S'" : 'S';
+        return t;
+      }).join(' ');
+      const parsed = parseNotation(normalized, nominal);
+      if (!parsed.canPlay || parsed.events.some(e => e.kind !== 'pitch' || e.octave < -1 || e.octave > 1)) return null;
+      return parsed.events.map(({ name, cents, octave }) => ({ name, cents, octave }));
+    }
+    const ups = up.map(f => path(f.value, true)), downs = down.map(f => path(f.value, false));
+    if (ups.some(p => !p) || downs.some(p => !p) || new Set(ups.map(JSON.stringify)).size !== 1 || new Set(downs.map(JSON.stringify)).size !== 1) { issues.push('Declared paths are invalid or conflict; no path was silently discarded.'); return null; }
+    const a = ups[0], d = downs[0];
+    if (a[0].name !== 'S' || a[0].octave !== 0 || a.at(-1).name !== 'S' || a.at(-1).octave !== 1 || d[0].name !== 'S' || d[0].octave !== 1 || d.at(-1).name !== 'S' || d.at(-1).octave !== 0) { issues.push("Declare paths from S to S' and back; unknown-raga endpoint registers are not guessed."); return null; }
+    const swaras = [...new Map([...a, ...d].map(({ name, cents }) => [name, { name, cents }])).values()];
+    const p = { name: names[0] ?? nominal?.name ?? 'Imported declared raga', swaras, ascending: a, descending: d, minimumOctave: -1, maximumOctave: 1, provenance: 'Explicit imported paths; nominal anchors, unconfirmed source interpretation.' };
+    if (nominal && (JSON.stringify(a) !== JSON.stringify(nominal.ascending) || JSON.stringify(d) !== JSON.stringify(nominal.descending))) issues.push('Imported explicit paths differ from the named nominal outline; explicit paths are retained.');
+    return validateProfile(p);
+  }
+  return nominal ? clone(validateProfile(nominal)) : null;
+}
+function createPhrase(title, activity, events, props = {}) {
+  return { id: uuid(), title, activity, events, source: 'Unconfirmed source-entry draft; nominal pitches and provisional durations.', originalNotation: events.map(e => e.kind === 'pitch' ? label(e) : e.kind === 'hold' ? '-' : '_').join(' '), generated: false, ...props };
+}
+function varisai(profile, choice, settings) {
+  validateProfile(profile);
+  const selected = VARISAI_CHOICES.find(c => c.id === choice);
+  if (!selected) throw new Error('Choose a supported varisai.');
+  const groups = [];
+  for (const [index, path] of [profile.ascending, profile.descending].entries()) {
+    if (choice === 'ascendingDescending') groups.push(path);
+    else if (choice === 'jantai') groups.push(path.flatMap(n => [n, n]));
+    else if (choice === 'sarali') {
+      if (path.length === 1) groups.push(path);
+      else for (let i = 0; i < path.length - 1; i++) groups.push(path.slice(i, i + 4));
+    } else if (choice === 'dhattu' || choice === 'alankara') {
+      const count = choice === 'dhattu' ? 3 : 4;
+      if (path.length < count) throw new Error(`Both paths need at least ${count} positions.`);
+      for (let i = 0; i <= path.length - count; i++) groups.push((choice === 'dhattu' ? [i, i + 2, i + 1, i + 2] : [i, i + 1, i + 2, i + 3, i + 2, i + 1, i]).map(j => path[j]));
+    } else {
+      const sa = profile.swaras.find(n => n.name === 'S'), pa = profile.swaras.find(n => n.name === 'P');
+      if (!sa || !pa) throw new Error('This register exercise needs declared Sa and Pa; no substitute was inferred.');
+      const upper = choice === 'upperRegister', ascending = index === 0, shift = upper ? 1 : -1;
+      const shifted = path.map(n => ({ ...n, octave: n.octave + shift }));
+      const low = upper ? sa.cents + 1200 : pa.cents - 1200, high = upper ? pa.cents + 1200 : sa.cents;
+      const startName = upper === ascending ? 'S' : 'P', endName = upper === ascending ? 'P' : 'S';
+      const startCents = ascending ? low : high, endCents = ascending ? high : low;
+      let passage;
+      for (let start = 0; start < shifted.length && !passage; start++) {
+        if (shifted[start].name !== startName || position(shifted[start]) !== startCents) continue;
+        for (let end = start + 1; end < shifted.length; end++) {
+          if (shifted[end].name !== endName || position(shifted[end]) !== endCents) continue;
+          const candidate = shifted.slice(start, end + 1);
+          if (candidate.every(n => n.octave >= (profile.minimumOctave ?? -1) && n.octave <= (profile.maximumOctave ?? 1) && position(n) >= low && position(n) <= high)) { passage = candidate; break; }
+        }
+      }
+      if (!passage) throw new Error('The declared path has no supported passage in this register.');
+      groups.push(passage);
+    }
+  }
+  const events = [], boundaryIndices = [];
+  groups.forEach((group, i) => {
+    events.push(...group.map(n => ({ id: uuid(), kind: 'pitch', ...n, beats: 1 })));
+    if (i < groups.length - 1) { boundaryIndices.push(events.length - 1); events.at(-1).boundary = true; }
+  });
+  if (!events.length || events.length > 4096) throw new Error('Exercise exceeds the supported size.');
+  if (settings.range && events.some(e => frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1])) throw new Error('Complete exercise is outside your selected range; no notes were folded or shortened.');
+  return createPhrase(`${profile.name} · ${selected.name}`, 'varisai', events, { generated: true, varisaiChoice: choice, boundaryIndices, bpm: settings.bpm, source: `App-generated ${selected.name} path exercise. ${selected.detail} Not a guru lesson transcription.` });
+}
+export function getVarisaiOptions(profile, inputSettings = {}) {
+  const settings = normalizedSettings(inputSettings);
+  return VARISAI_CHOICES.map(choice => {
+    try { return { ...choice, available: true, phrase: varisai(profile, choice.id, settings) }; }
+    catch (error) { return { ...choice, available: false, reason: error.message }; }
+  });
+}
+function heading(text) {
+  // Only separators outside descriptive parentheticals split a heading from notation.
+  // A recognized same-line source is never dropped just because it uses a dash.
+  let depth = 0, separator = -1, length = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '(') depth++; else if (char === ')') depth = Math.max(0, depth - 1);
+    if (depth) continue;
+    if (char === ':' || char === '：' || char === '—' || char === '–' || (char === '-' && /\s/.test(text[i - 1] ?? '') && /\s/.test(text[i + 1] ?? ''))) { separator = i; length = 1; break; }
+  }
+  const title = (separator >= 0 ? text.slice(0, separator) : text).replace(/^[#\s]+|\s+$/g, '');
+  const head = title.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  if (separator < 0 && !/^\s*#/.test(text) && !/^(?:song|notation|swaras|pallavi|anupallavi|charanam|chitta\s*swara(?:m|s)?|muktayi|ettugada|alapana(?:i)?|kalpana\s*swara(?:m|s)?|swara\s*kalpana|swarakalpana)(?:\s*\d+)?(?:\s*\([^)]*\))?$/.test(head)) return null;
+  const inline = separator >= 0 ? text.slice(separator + length).trim() : null;
+  if (/\?/.test(head) && /^(?:alapana(?:i)?|kalpana|swara\s*kalpana)/.test(head)) return null;
+  if (/^(?:song|notation|swaras|pallavi|anupallavi|charanam|chitta\s*swara(?:m|s)?|muktayi|ettugada)(?=$|\s|\d|\()/.test(head)) return { activity: 'song', title, inline };
+  if (/^alapana(?:i)?(?=$|\s|\d|\()/.test(head)) return { activity: 'alapana', title, inline };
+  if (/^(?:kalpana\s*swara(?:m|s)?|swara\s*kalpana|swarakalpana)(?=$|\s|\d|\()/.test(head)) return { activity: 'kalpanaSwara', title, inline };
+  return null;
+}
+function boundedIssues(issues) {
+  const unique = [...new Set(issues)];
+  if (unique.length <= 256) return unique;
+  // The late warnings include source absence, exercise limits and the draft notice.
+  const beginning = unique.slice(0, 239), ending = unique.slice(-16);
+  return [...beginning, `${unique.length - beginning.length - ending.length} additional preparation notices are omitted from this summary. Original source is retained; complete coverage is not established.`, ...ending];
+}
+export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [] } = {}, catalog = []) {
+  if (typeof title !== 'string' || !title.trim()) throw new Error('Enter a song title.');
+  if (typeof sourceText !== 'string' || new TextEncoder().encode(sourceText).length > 2_000_000) throw new Error('Prepare up to 2 MB of extracted text at a time; original files remain retained.');
+  const settings = normalizedSettings(inputSettings), lines = sourceLines(sourceText), issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
+  for (const activity of blocked) issues.push(`${activity}: imported source extraction is unresolved; no generated substitute will replace that material.`);
+  const fields = lines.map(field).filter(Boolean);
+  const declaredTempos = fields.filter(f => ['bpm', 'tempo'].includes(f.key)).map(f => Number(f.value));
+  const validTempos = declaredTempos.filter(n => Number.isFinite(n) && n >= 20 && n <= 400);
+  if (validTempos.length === declaredTempos.length && new Set(validTempos).size === 1) {
+    if (!settings.tempoOverride) settings.bpm = validTempos[0];
+    else if (settings.bpm !== validTempos[0]) issues.push('Selected practice tempo overrides source tempo for listening; each source row retains its original BPM metadata.');
+  }
+  else if (declaredTempos.length) issues.push('Source tempos are conflicting or invalid; selected tempo retained provisionally.');
+  const counts = fields.filter(f => ['tala', 'talam'].includes(f.key)).map(f => /^(?:rupaka[m]?|roopaka[m]?)(?:tala[m]?|6(?:counts)?)?$/.test(key(f.value)) ? 6 : ['adi', 'aditalam', 'aditala'].includes(key(f.value)) ? 8 : null);
+  if (counts.length && counts.every(c => c !== null) && new Set(counts).size === 1) settings.count = counts[0];
+  else if (counts.length) issues.push('Source tala is unresolved or conflicting; selected count retained.');
+  const profile = resolveSourceProfile(lines, ragaName, explicitProfile, catalog, issues);
+  if (!profile) issues.push('Raga unresolved. Explicit numbered swaras can play as nominal pitches; generic variants, varisais and missing-section studies need a resolved raga.');
+  else issues.push(`${profile.name}: nominal pitch anchors and paths only; source-specific raga grammar and performance gamakas remain unconfirmed.`);
+  let activity = 'song', section = title.trim(), source = 'Imported note', document = source, currentBPM = inputSettings.bpm ?? DEFAULT_SETTINGS.bpm, filenameHint = false, unclassified = false;
+  const documentMetadata = new Map();
+  let originalBPM = currentBPM, hasSourceHeader = false;
+  let currentPhysicalSource = null, currentLogicalSource = null, currentImportedPage = null;
+  const physicalDocumentKey = () => 'Imported file ' + JSON.stringify([currentPhysicalSource, currentLogicalSource]);
+  const physicalDocumentTitle = () => currentPhysicalSource + (currentLogicalSource ? ' · ' + currentLogicalSource : '');
+  const physicalSourceCredit = () => currentPhysicalSource + (currentImportedPage === null ? '' : ' · page ' + currentImportedPage) + (currentLogicalSource ? ' | Source: ' + currentLogicalSource : '');
+  for (let index = 0; index < lines.length; index++) {
+    let line = lines[index].trim(); if (!line) continue;
+    // Plain Notes/Markdown dividers carry no pitches; retain them in original text
+    // without classifying the source activity as invalid musical notation.
+    if (/^(?:-\s*){3,}$|^(?:_\s*){3,}$/.test(line)) continue;
+    const f = field(line);
+    if (f?.key === 'imported file') {
+      if (!f.value) throw new Error('Imported file identity is missing; correct the extraction wrapper before preparing. Original source material is unchanged.');
+      hasSourceHeader = true;
+      if (f.value !== currentPhysicalSource) {
+        currentPhysicalSource = f.value; currentLogicalSource = null; currentImportedPage = null;
+        currentBPM = originalBPM; unclassified = false;
+        activity = /alapana/i.test(currentPhysicalSource) ? 'alapana' : /kalpana/i.test(currentPhysicalSource) ? 'kalpanaSwara' : 'song';
+        section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = activity !== 'song';
+        document = physicalDocumentKey(); source = physicalSourceCredit();
+      }
+      // Repeated wrappers on later pages are the same physical file. Do not reset
+      // its clock, section, unresolved-heading state or logical provenance credit.
+      continue;
+    }
+    if (f?.key === 'imported page') {
+      if (currentPhysicalSource === null) throw new Error('Imported page has no physical file wrapper; correct extraction metadata before preparing.');
+      const page = Number(f.value);
+      if (!Number.isSafeInteger(page) || page < 1) {
+        currentImportedPage = null; issues.push(`${currentPhysicalSource}: imported page label is unresolved; original text is retained.`);
+      } else currentImportedPage = page;
+      source = physicalSourceCredit(); continue;
+    }
+    if (f && ['source', 'document', 'file'].includes(f.key) && currentPhysicalSource !== null) {
+      if (!f.value) { issues.push(`${currentPhysicalSource}: logical source credit is blank; physical file identity and clock remain unchanged.`); continue; }
+      currentLogicalSource = f.value;
+      document = physicalDocumentKey(); source = physicalSourceCredit();
+      // Internal source/teacher credits label the original material; they cannot
+      // override its physical revision namespace or silently retime/reclassify it.
+      continue;
+    }
+    if (f && ['source', 'document', 'file'].includes(f.key) && f.value) {
+      source = f.value; const nextDocument = source.replace(/\s*(?:\(page\s+\d+\)|·\s*page\s+\d+)\s*$/i, ''); hasSourceHeader = true;
+      if (nextDocument !== document) {
+        document = nextDocument; currentBPM = originalBPM; unclassified = false;
+        activity = /alapana/i.test(document) ? 'alapana' : /kalpana/i.test(document) ? 'kalpanaSwara' : 'song'; section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = activity !== 'song';
+      }
+      continue;
+    }
+    if (f && ['bpm', 'tempo'].includes(f.key)) { const n = Number(f.value); if (n >= 20 && n <= 400) { currentBPM = n; if (!hasSourceHeader) originalBPM = n; } else issues.push(`${source}, line ${index + 1}: unresolved source tempo.`); continue; }
+    if (f && metadataKeys.has(f.key)) {
+      if(['tonic','sruti'].includes(f.key))issues.push(`${source}, line ${index + 1}: source ${f.key} is retained but not applied automatically; confirm Sa in practice settings.`);
+      if (['teacher', 'guru', 'bani', 'version', 'source version'].includes(f.key)) documentMetadata.set(document, [...(documentMetadata.get(document) ?? []), `${f.key}:${f.value}`]);
+      continue;
+    }
+    const h = heading(line);
+    if (h) {
+      activity = h.activity; section = h.title; filenameHint = false; unclassified = false;
+      if (!h.inline) continue;
+      line = h.inline;
+      if (!looksLikeNotation(line) && !containsUnsupportedNotation(line) && !containsUnsupportedLatinSyllables(line)) {
+        if(activity==='song'){issues.push(`${source}, line ${index + 1}: song heading text is retained as a title/comment, not played; following notation remains a source draft.`);continue;}
+        blocked.add(activity); unclassified = true; issues.push(`${source}, line ${index + 1}: same-line section material needs classification; no source melody or generated substitute was invented.`); continue;
+      }
+    } else if (/^(?:alapana(?:i)?|kalpana\s*swara|swara\s*kalpana).*\?/i.test(line)) {
+      activity = /^alapana/i.test(line) ? 'alapana' : 'kalpanaSwara'; blocked.add(activity); unclassified = true; issues.push(`${source}, line ${index + 1}: unresolved activity heading; no generated substitute.`); continue;
+    } else if (activity==='song' && /^#\s+/.test(line) && key(title)!=='' && key(line.replace(/^#+\s*/,''))===key(title)){continue;
+    } else if (line.startsWith('#') || (activity !== 'song' && /^[A-Z][A-Za-z]{2,63}\d*:?$/.test(line) && !looksLikeNotation(line) && key(line) !== key(title))) {
+      unclassified = true; blocked.add(activity); issues.push(`${source}, line ${index + 1}: unknown source heading; following rows remain unclassified.`); continue;
+    }
+    if (/^[?_.\-\s]+$/.test(line) && line.includes('?')) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: unresolved notation placeholder; no generated substitute.`); continue; }
+    if (/^-\s+/.test(line) && looksLikeNotation(line)) issues.push(`${source}, line ${index + 1}: leading hyphen may be a Notes list marker or a source rest. It is retained as a one-beat silent gap under this import convention; review the source timing before relying on it.`);
+    if (containsUnsupportedLatinSyllables(line)) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: Latin swara syllables need explicit numbered notation review; no variant or generated substitute was inferred.`); continue; }
+    if (containsUnsupportedNotation(line)) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: non-Latin swaras or dotted register notation needs explicit transliteration; no register was guessed.`); continue; }
+    if (!looksLikeNotation(line)) continue;
+    if (unclassified) { issues.push(`${source}, line ${index + 1}: notation retained under an unknown heading; not assigned.`); continue; }
+    if (phrases.length >= 256) { issues.push('More than 256 source rows; remaining source retained without partial coverage.'); blocked.add(activity); continue; }
+    const tokens = notationTokens(line);
+    if (tokens.length > 4096) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: row exceeds 4096 events.`); continue; }
+    const result = parseNotation(line, profile);
+    if (!result.canPlay) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: ${result.issues.slice(0, 3).join(' ') || 'No pitched notes.'}`); continue; }
+    if(tokens.some(t=>[',',';','-'].includes(t)))issues.push(`${source}, line ${index+1}: punctuation convention is unconfirmed. Commas, semicolons and hyphens currently play as gaps; if your source lengthens the previous swara, use an underscore hold in the reviewed reading.`);
+    if (result.events.some(e => e.expressions?.length)) issues.push(`${source}, line ${index + 1}: original expression marks retained; plain playback does not interpret them.`);
+    if (filenameHint) issues.push(`${source}: activity label is provisional from the filename; check the actual heading.`);
+    if (settings.range && result.events.some(e => e.kind === 'pitch' && (frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1]))) issues.push(`${source}, line ${index + 1}: source register extends outside preferred range; original notes were retained.`);
+    phrases.push(createPhrase(`${section} · line ${index + 1}`, activity, result.events, { document, ...(currentPhysicalSource === null ? {} : { physicalSource: currentPhysicalSource, logicalSource: currentLogicalSource, sourcePage: currentImportedPage, documentTitle: physicalDocumentTitle() }), bpm: currentBPM, freeTime: activity === 'alapana', originalNotation: line, source: `${source} | line ${index + 1} | ${filenameHint ? 'Provisional filename classification. ' : ''}One beat per unmarked token; semicolon/comma/hyphen are source gaps. Nominal pitch draft, not performance transcription.` }));
+  }
+  const combined = [], duplicateOwners = new Map();
+  for (const category of ['song', 'alapana', 'kalpanaSwara']) {
+    const documents = [...new Set(phrases.filter(p => p.activity === category).map(p => p.document))];
+    for (const document of documents) {
+      const rows = phrases.filter(p => p.activity === category && p.document === document);
+      const signature = category + JSON.stringify({ physicalSource: rows[0].physicalSource ?? null, metadata: [...new Set(documentMetadata.get(document) ?? [])].sort(), rows: rows.map(p => ({ bpm: p.bpm, events: p.events.map(({ id, ...e }) => e) })) });
+      if (duplicateOwners.has(signature)) { issues.push(`${category}: equivalent prepared source documents use the first combined choice; originals and rows remain.`); continue; }
+      duplicateOwners.set(signature, document);
+      if (rows.length < 2) continue;
+      if (new Set(rows.map(p => p.bpm)).size !== 1 || rows.reduce((n, p) => n + p.events.length, 0) > 4096) { issues.push(`${category}: rows remain separate because their clocks differ or combined size exceeds 4096.`); continue; }
+      const events = [], boundaryIndices = [];
+      rows.forEach((row, i) => { events.push(...row.events.map(e => ({ ...clone(e), id: uuid() }))); if (i < rows.length - 1) { boundaryIndices.push(events.length - 1); events.at(-1).boundary = true; } });
+      const documentTitle = rows[0].documentTitle ?? document;
+      combined.push(createPhrase(`${category === 'kalpanaSwara' ? 'Kalpana swaram' : category === 'alapana' ? 'Alapana' : 'Song'} · ${documentTitle} · combined accepted rows`, category, events, { document, ...(rows[0].physicalSource ? { physicalSource: rows[0].physicalSource, logicalSource: rows[0].logicalSource, documentTitle } : {}), bpm: rows[0].bpm, freeTime: category === 'alapana', boundaryIndices, originalNotation: rows.map(p => p.originalNotation).join('\n'), source: `${documentTitle}: combined accepted source rows only, not proof of full coverage.${blocked.has(category) ? ' Some source rows need correction and are omitted from this draft.' : ''}` }));
+    }
+  }
+  phrases.unshift(...combined);
+  if (!phrases.some(p => p.activity === 'song')) issues.push('No playable song notation found. Lyrics and audio are retained; this importer does not transcribe their melody.');
+  if (profile) {
+    const choices = getVarisaiOptions(profile, settings);
+    for (const choice of choices) { if (choice.available) phrases.push(choice.phrase); else issues.push(`${choice.name}: ${choice.reason}`); }
+    for (const category of ['alapana', 'kalpanaSwara']) if (!phrases.some(p => p.activity === category) && !blocked.has(category)) {
+      const choice = choices.find(c => c.id === (category === 'alapana' ? 'sarali' : 'ascendingDescending'));
+      if (choice?.available) {
+        const phrase = clone(choice.phrase); phrase.id = uuid(); phrase.activity = category; delete phrase.varisaiChoice;
+        phrase.title = `${category === 'alapana' ? 'Alapana' : 'Kalpana swaram'} · generated path study`;
+        phrase.source = 'App-generated timed path study; not guru-authored, not an authentic improvised performance, not a source transcription.';
+        if (category === 'alapana') {
+          const oldBoundaries = new Set(phrase.boundaryIndices), events = [], boundaryIndices = [];
+          phrase.events.forEach((event, i) => { events.push(event); if (oldBoundaries.has(i)) { boundaryIndices.push(events.length - 1); events.push({ id: uuid(), kind: 'rest', beats: 0.5 }); } });
+          phrase.events = events; phrase.boundaryIndices = boundaryIndices;
+        }
+        phrases.push(phrase);
+      } else issues.push(`${category}: selected range does not support a complete generated study.`);
+    }
+  }
+  issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');
+  return { profile, phrases, issues: boundedIssues(issues), settings, sourceText };
+}
+export function proposeContours(phrase, profile, mode = 'connectedPath', inputSettings = {}) {
+  const result = clone(phrase), appliedRuleIDs = [], issues = [], settings = normalizedSettings(inputSettings);
+  const playbackBPM = inputSettings.bpm ?? phrase.bpm ?? settings.bpm;
+  if (!Number.isFinite(playbackBPM) || playbackBPM < 20 || playbackBPM > 400) throw new Error('Choose a finite supported playback tempo.');
+  result.id = uuid(); result.title = phrase.title + ' · movement study';
+  if (!profile) return { phrase: result, appliedRuleIDs, issues: ['Resolve the raga paths before proposing movement.'] };
+  validateProfile(profile);
+  if (phrase.freeTime) return { phrase: result, appliedRuleIDs, issues: ['Source alapana is free-time: exact contour timing needs a separate explicit timing draft.'] };
+  if (mode === 'plain' || !mode) return { phrase: result, appliedRuleIDs, issues };
+  const boundaries = new Set([...(phrase.boundaryIndices ?? []), ...phrase.events.flatMap((e, i) => e.boundary ? [i] : [])]);
+  if (mode === 'connectedPath') {
+    const pairs = new Set([profile.ascending, profile.descending].flatMap(path => path.slice(1).map((n, i) => `${path[i].name}:${n.name}:${path[i].octave - n.octave}`)));
+    for (let i = 1; i < result.events.length; i++) {
+      const a = phrase.events[i - 1], b = phrase.events[i], destination = result.events[i];
+      if (a.kind !== 'pitch' || b.kind !== 'pitch' || a.expressions?.length || b.expressions?.length || a.nativeExpressions?.length || b.nativeExpressions?.length || b.contour?.length || a.contour?.length || boundaries.has(i - 1)) continue;
+      const delta = position(a) - position(b);
+      if (!delta || Math.abs(delta) > 1200 || !pairs.has(`${a.name}:${b.name}:${a.octave - b.octave}`)) continue;
+      destination.contour = [{ position: 0, cents: delta }, { position: 0.35, cents: 0 }, { position: 1, cents: 0 }];
+      destination.contourSource = `App-designed connected-path contour: the 35%-duration glide is a prototype choice, not a source/guru transcription or raga prescription.`;
+      appliedRuleIDs.push(`connected-path-${a.name}-${b.name}`);
+    }
+  } else if (mode === 'contextual') {
+    let rules = [];
+    const name = key(profile.name);
+    if (['dheerasankarabharanam', 'shankarabharanam', 'sankarabharanam', 'sankarabharana'].includes(name)) rules = [{ id: 's-r-g-m-nokku-proposal', context: ['S', 'R2', 'G3', 'M1'], cents: [0, 200, 400, 500], target: 1, min: 0.12, points: [[0, 0], [0.25, 70], [0.6, 0], [1, 0]] }];
+    if (['hanumatodi', 'todi', 'thodi'].includes(name)) rules = [{ id: 'g-m-d-upper-anchor-example', context: ['G2', 'M1', 'D1'], cents: [300, 500, 800], target: 0, min: 0.25, forbidden: ['R1', 'R2'], points: [[0, 200], [0.25, 0], [0.55, 200], [0.8, 0], [1, 0]] }];
+    if (name === 'bhairavi') rules = [{ id: 'g-g-r-s-odukkal-proposal', context: ['G2', 'G2', 'R2', 'S'], cents: [300, 300, 200, 0], target: 2, min: 0.12, points: [[0, 0], [0.3, 60], [0.65, 0], [1, 0]] }];
+    for (const rule of rules) for (let start = 0; start <= phrase.events.length - rule.context.length; start++) {
+      const target = result.events[start + rule.target], previous = result.events[start - 1];
+      if (rule.forbidden?.includes(previous?.name) && !boundaries.has(start - 1)) continue;
+      const segment = result.events.slice(start, start + rule.context.length);
+      if (segment.some((e, j) => e.kind !== 'pitch' || e.name !== rule.context[j] || e.cents !== rule.cents[j] || e.octave !== target.octave || e.expressions?.length || e.nativeExpressions?.length || e.contour?.length || (j < segment.length - 1 && boundaries.has(start + j)))) continue;
+      if (target.beats * 60 / playbackBPM / settings.speed < rule.min) continue;
+      target.contour = rule.points.map(([position, cents]) => ({ position, cents }));
+      target.contourSource = `App-designed contextual study ${rule.id}: this selected pattern, cents and timing are prototype choices, not verified source/guru transcription.`;
+      appliedRuleIDs.push(rule.id);
+    }
+    if (!rules.length) issues.push('No app-designed contextual study is available for this raga; no universal oscillation was invented.');
+  } else throw new Error('Choose plain, connectedPath or contextual movement.');
+  if (appliedRuleIDs.length) issues.push('Movement is an experimental listening draft; compare with the original performance.');
+  else if (!issues.length) issues.push('No eligible phrase context matched; notes remain plain.');
+  return { phrase: result, appliedRuleIDs, issues };
+}

@@ -1,0 +1,520 @@
+/* Browser-local library. Writes resolve only after their complete transaction commits. */
+export const STORAGE_LIMITS = Object.freeze({
+  fileBytes: 16 * 1024 * 1024, batchBytes: 32 * 1024 * 1024, filesPerBatch: 20,
+  backupBytes: 64 * 1024 * 1024, lessonBytes: 4 * 1024 * 1024,
+  historyBytes: 8 * 1024 * 1024, metadataBytes: 16 * 1024 * 1024,
+  totalFiles: 2000, totalLessons: 1000, totalHistories: 10000,
+  recordJSONNodes: 1_000_000, backupJSONNodes: 8_500_000, backupJSONDepth: 130,
+});
+const encoder = new TextEncoder(), FORMAT = 'NeutralHypothesisOfflineWebBackup', DB_VERSION = 2;
+const ACTIVITIES = new Set(['varisai', 'song', 'alapana', 'kalpanaSwara']);
+const FILE_KEYS = new Set(['fileID', 'nativeFileID', 'nativeMetadataFileID', 'sourceFileID', 'recordingFileID', 'assetFileID', 'audioFileID', 'derivedFromFileID', 'derivedAudioFileID']);
+const FILE_ARRAY_KEYS = new Set(['fileIDs', 'sourceFileIDs', 'recordingFileIDs']);
+const RAW_KEYS = new Set(['originalNative', 'legacyOriginal', 'nativeExpressions', 'nativeAttachments', 'nativeAttachment', 'nativeTake']);
+const plain = value => Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype);
+const validID = id => typeof id === 'string' && id.length > 0 && id.length <= 200 && !/[\u0000-\u001f]/u.test(id);
+const finite = (value, low, high) => typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
+const fail = (ok, message) => { if (!ok) throw new Error(message); };
+const nativeMetadataReference = value => plain(value) && value.format === 'NeutralHypothesisNativeMetadataReference';
+
+export function canonicalJSON(value) {
+  const budget = { remaining: STORAGE_LIMITS.recordJSONNodes };
+  function encode(item, depth) {
+    fail(depth <= 128 && --budget.remaining >= 0, 'Library metadata nesting or item count exceeds supported limits.');
+    if (item === null || typeof item === 'boolean' || typeof item === 'string') return JSON.stringify(item);
+    if (typeof item === 'number' && Number.isFinite(item)) return JSON.stringify(item);
+    if (Array.isArray(item)) return '[' + item.map(v => encode(v, depth + 1)).join(',') + ']';
+    if (plain(item)) return '{' + Object.keys(item).sort().map(k => JSON.stringify(k) + ':' + encode(item[k], depth + 1)).join(',') + '}';
+    throw new Error('Library metadata must contain only finite JSON values.');
+  }
+  return encode(value, 0);
+}
+// Same sorted-key canonical bytes as canonicalJSON, with explicit envelope
+// bounds and independent per-record guards. A library is not a single record.
+export function canonicalBackupJSON(envelope) {
+  fail(plain(envelope), 'Invalid backup envelope.');
+  const allowed = new Set(['format', 'version', 'createdAt', 'lessons', 'histories', 'files', 'manifestSHA256']);
+  fail(Object.keys(envelope).every(key => allowed.has(key)), 'Unsupported backup envelope field.');
+  let remaining = STORAGE_LIMITS.backupJSONNodes;
+  function count(value, depth = 0) {
+    fail(depth <= STORAGE_LIMITS.backupJSONDepth && --remaining >= 0, 'Backup JSON item/depth budget exceeded.');
+    if (Array.isArray(value)) value.forEach(child => count(child, depth + 1));
+    else if (plain(value)) Object.values(value).forEach(child => count(child, depth + 1));
+  }
+  count(envelope);
+  return '{' + Object.keys(envelope).sort().map(key => {
+    const value = envelope[key];
+    if (['lessons', 'histories', 'files'].includes(key)) {
+      const limit = key === 'lessons' ? STORAGE_LIMITS.totalLessons : key === 'histories' ? STORAGE_LIMITS.totalHistories : STORAGE_LIMITS.totalFiles;
+      fail(Array.isArray(value) && value.length <= limit, 'Backup record count exceeds its supported limit.');
+      return JSON.stringify(key) + ':[' + value.map(canonicalJSON).join(',') + ']';
+    }
+    return JSON.stringify(key) + ':' + canonicalJSON(value);
+  }).join(',') + '}';
+}
+export function assertBackupEncodedSize(envelope, limit = STORAGE_LIMITS.backupBytes) {
+  fail(Number.isSafeInteger(limit) && limit > 0 && limit <= STORAGE_LIMITS.backupBytes, 'Invalid backup size limit.');
+  const bytes = encoder.encode(canonicalBackupJSON(envelope)).length;
+  fail(bytes <= limit, 'Backup including its manifest exceeds the encoded size limit. No incomplete backup was returned.');
+  return bytes;
+}
+const cloneJSON = value => JSON.parse(canonicalJSON(value));
+export async function sha256(data) {
+  const bytes = typeof data === 'string' ? encoder.encode(data) : data instanceof Blob ? await data.arrayBuffer() : data;
+  if (!globalThis.crypto?.subtle) throw new Error('Open the app over HTTPS to save and verify its library.');
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+function checkSettings(settings) {
+  if (settings === undefined) return;
+  fail(plain(settings), 'Invalid practice settings.');
+  const limits = { tonicHz: [20, 2000], bpm: [20, 400], speed: [0.25, 16], count: [1, 128], countInBeats: [0, 128], repetitions: [1, 1000], pauseBeats: [0, 128], guideOctaveShift: [-8, 8], volume: [0, 1] };
+  for (const [key, [low, high]] of Object.entries(limits)) if (settings[key] !== undefined) fail(finite(settings[key], low, high), 'Invalid numeric practice setting: ' + key + '.');
+  for (const key of ['count', 'countInBeats', 'repetitions', 'guideOctaveShift']) if (settings[key] !== undefined) fail(Number.isInteger(settings[key]), 'Practice setting must be an integer: ' + key + '.');
+  for (const key of ['timingConfirmed', 'tempoOverride']) if (settings[key] !== undefined) fail(typeof settings[key] === 'boolean', 'Invalid Boolean practice setting: ' + key + '.');
+  if (settings.range !== undefined && settings.range !== null) fail(Array.isArray(settings.range) && settings.range.length === 2 && settings.range.every(n => finite(n, 1, 8000)) && settings.range[0] < settings.range[1], 'Invalid preferred pitch range.');
+  if (settings.gamakaMode !== undefined) fail(['plain', 'connected', 'connectedPath', 'contextual'].includes(settings.gamakaMode), 'Invalid pitch-movement mode.');
+}
+function checkPitch(note) {
+  fail(plain(note) && typeof note.name === 'string' && note.name.length > 0 && note.name.length <= 64 && finite(note.cents, -24000, 24000) && Number.isInteger(note.octave ?? 0) && Math.abs(note.octave ?? 0) <= 8, 'Invalid note pitch or register.');
+}
+function checkProfile(profile) {
+  if (profile === undefined || profile === null) return;
+  fail(plain(profile) && typeof profile.name === 'string' && profile.name.trim() && profile.name.length <= 512 && Array.isArray(profile.swaras) && profile.swaras.length > 0 && profile.swaras.length <= 64, 'Invalid saved raga profile.');
+  profile.swaras.forEach(checkPitch);
+  for (const path of [profile.ascending, profile.descending]) { fail(Array.isArray(path) && path.length <= 256, 'Invalid saved raga path.'); path.forEach(checkPitch); }
+}
+function checkPhrases(phrases) {
+  if (phrases === undefined) return;
+  fail(Array.isArray(phrases) && phrases.length <= 512, 'Invalid or oversized prepared phrase list.');
+  const ids = new Set();
+  for (const phrase of phrases) {
+    fail(plain(phrase) && validID(phrase.id) && !ids.has(phrase.id) && typeof phrase.title === 'string' && phrase.title.length <= 1024 && ACTIVITIES.has(phrase.activity) && Array.isArray(phrase.events) && phrase.events.length <= 4096, 'Invalid prepared phrase.'); ids.add(phrase.id);
+    if (phrase.bpm !== undefined) fail(finite(phrase.bpm, 20, 400), 'Invalid phrase tempo.');
+    checkProfile(phrase.profile);
+    for (const event of phrase.events) {
+      fail(plain(event) && ['pitch', 'rest', 'hold'].includes(event.kind) && finite(event.beats, 1 / 1024, 128), 'Invalid musical event or duration.');
+      if (event.kind === 'pitch' || event.name !== undefined) checkPitch(event);
+      if (event.contour !== undefined) {
+        fail(Array.isArray(event.contour) && event.contour.length >= 2 && event.contour.length <= 256, 'Invalid pitch contour.');
+        event.contour.forEach((point, index, all) => fail(plain(point) && finite(point.position, 0, 1) && finite(point.cents, -1200, 1200) && (!index || point.position > all[index - 1].position), 'Invalid pitch contour point.'));
+        fail(event.contour[0].position === 0 && event.contour.at(-1).position === 1, 'Pitch contour needs explicit start and end anchors.');
+      }
+    }
+  }
+}
+function activeLesson(lesson) {
+  const { preparationHistory, preparationHistoryCount, ...active } = lesson;
+  return active;
+}
+export function validateLesson(lesson) {
+  fail(plain(lesson) && validID(lesson.id), 'A lesson needs a valid ID.');
+  fail(typeof lesson.title === 'string' && lesson.title.trim() && lesson.title.length <= 500, 'Enter a song title (up to 500 characters).');
+  fail(typeof lesson.originalText === 'string' && encoder.encode(lesson.originalText).length <= 2_000_000, 'A lesson original must be text of at most 2 MB.');
+  if (lesson.sourceText !== undefined) fail(typeof lesson.sourceText === 'string' && encoder.encode(lesson.sourceText).length <= 2_000_000, 'A prepared source reading must be text of at most 2 MB.');
+  checkSettings(lesson.settings); checkPhrases(lesson.phrases); checkProfile(lesson.profile);
+  if (lesson.variants !== undefined) {
+    fail(Array.isArray(lesson.variants) && lesson.variants.length <= 256, 'Invalid saved variant list.');
+    for (const variant of lesson.variants) { fail(plain(variant) && validID(variant.id) && typeof variant.name === 'string', 'Invalid saved variant.'); checkPhrases(variant.phrases); checkProfile(variant.profile); }
+  }
+  if (lesson.currentActivity !== undefined) fail(ACTIVITIES.has(lesson.currentActivity), 'Invalid selected practice activity.');
+  if (lesson.preparationHistory !== undefined) fail(Array.isArray(lesson.preparationHistory), 'Invalid embedded preparation history.');
+  const text = canonicalJSON(activeLesson(lesson));
+  fail(encoder.encode(text).length <= STORAGE_LIMITS.lessonBytes, 'Active lesson metadata exceeds 4 MiB. Use a smaller source/preparation batch; prior snapshots remain separately retained.');
+  return JSON.parse(text);
+}
+export function validateFileRecord(file) {
+  fail(plain(file) && validID(file.id) && validID(file.lessonID) && typeof file.originalName === 'string' && file.originalName && file.originalName.length <= 1024 && !/[\u0000-\u001f]/u.test(file.originalName), 'Invalid backup source metadata.');
+  fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), 'Invalid source size/type/checksum; this version supports 16 MiB per file.');
+  if (file.originalNames !== undefined) fail(Array.isArray(file.originalNames) && file.originalNames.length <= 100 && file.originalNames.every(n => typeof n === 'string' && n.length > 0 && n.length <= 1024 && !/[\u0000-\u001f]/u.test(n)), 'Invalid backup source aliases.');
+  return file;
+}
+function fileMetadata(file) { const { blob, ...metadata } = file; return cloneJSON(metadata); }
+function validateHistory(history) {
+  fail(plain(history) && validID(history.id) && validID(history.lessonID), 'Invalid preparation history identity.');
+  if (history.occurrences !== undefined) fail(Array.isArray(history.occurrences) && history.occurrences.length <= STORAGE_LIMITS.totalHistories && history.occurrences.every(o => plain(o) && typeof o.savedAt === 'string' && o.savedAt.length <= 200 && (o.revision === null || validID(o.revision)) && (o.updatedAt === null || typeof o.updatedAt === 'string' && o.updatedAt.length <= 200)), 'Invalid historical occurrence list.');
+  if (history.snapshot !== undefined) {
+    if (history.sourceReferenceID !== undefined) fail(validID(history.sourceReferenceID), 'Invalid historical source reference.');
+    if (history.activeVariantReferenceID !== undefined) fail(validID(history.activeVariantReferenceID), 'Invalid historical active-version reference.');
+    if (history.variantIDs !== undefined) fail(Array.isArray(history.variantIDs) && history.variantIDs.length <= 256 && new Set(history.variantIDs).size === history.variantIDs.length && history.variantIDs.every(validID), 'Invalid historical version list.');
+    validateLesson(history.sourceReferenceID === undefined ? history.snapshot : { ...history.snapshot, originalText: '' });
+  }
+  else { checkSettings(history.settings); checkPhrases(history.phrases); checkProfile(history.profile); if (history.originalText !== undefined) fail(typeof history.originalText === 'string', 'Invalid historical original text.'); }
+  const text = canonicalJSON(history);
+  fail(encoder.encode(text).length <= STORAGE_LIMITS.historyBytes, 'A historical snapshot exceeds the 8 MiB retention limit.');
+  return JSON.parse(text);
+}
+const HISTORY_SOURCE_FIELDS = ['originalText', 'sourceText', 'extraction', 'originalNative'];
+function pickSource(snapshot) { return Object.fromEntries(HISTORY_SOURCE_FIELDS.filter(key => Object.hasOwn(snapshot, key)).map(key => [key, snapshot[key]])); }
+function materializeHistory(history, histories, lesson) {
+  if (!history.snapshot) return history;
+  const snapshot = { ...history.snapshot };
+  let source = history, seen = new Set();
+  while (source.sourceReferenceID !== undefined) {
+    fail(!seen.has(source.id), 'Historical source references contain a cycle.'); seen.add(source.id);
+    source = histories.get(source.sourceReferenceID);
+    fail(source && source.lessonID === history.lessonID, 'A historical source reference is missing or belongs to another lesson.');
+  }
+  if (history.sourceReferenceID !== undefined) Object.assign(snapshot, pickSource(source.snapshot || source));
+  const byVariant = new Map((lesson?.variants || []).map(v => [v.id, v]));
+  if (history.variantIDs !== undefined) snapshot.variants = history.variantIDs.map(id => { fail(byVariant.has(id), 'A historical version is absent from its retained lesson.'); return byVariant.get(id); });
+  if (history.activeVariantReferenceID !== undefined) {
+    const variant = byVariant.get(history.activeVariantReferenceID); fail(variant, 'A historical active version is absent from its retained lesson.');
+    snapshot.phrases = variant.phrases || []; snapshot.profile = variant.profile ?? null;
+  }
+  validateLesson(snapshot);
+  return { ...history, snapshot };
+}
+function comparableSnapshot(snapshot) {
+  const { revision, updatedAt, preparationHistoryCount, ...content } = snapshot;
+  return canonicalJSON(content);
+}
+export function materializePreparationHistory(records, lesson) {
+  const map = new Map(records.map(record => [record.id, record]));
+  return records.map(record => materializeHistory(record, map, lesson));
+}
+async function preserveReferencedVersions(tx, previous, next) {
+  if (!previous) return;
+  const records = await request(tx.objectStore('history').index('lessonID').getAll(previous.id));
+  const map = new Map(records.map(r => [r.id, r])), nextVariants = new Map((next.variants || []).map(v => [v.id, canonicalJSON(v)]));
+  for (const record of records) {
+    const needed = [...(record.variantIDs || []), ...(record.activeVariantReferenceID ? [record.activeVariantReferenceID] : [])];
+    if (!needed.length) continue;
+    const previousVariants = new Map((previous.variants || []).map(v => [v.id, v]));
+    if (needed.every(id => previousVariants.has(id) && nextVariants.get(id) === canonicalJSON(previousVariants.get(id)))) continue;
+    const materialized = materializeHistory(record, map, previous), updated = { ...record, snapshot: materialized.snapshot };
+    delete updated.variantIDs; delete updated.activeVariantReferenceID;
+    // Source fields may still be referenced; preserve the exact existing representation.
+    if (updated.sourceReferenceID !== undefined) for (const field of HISTORY_SOURCE_FIELDS) delete updated.snapshot[field];
+    await request(tx.objectStore('history').put(validateHistory(updated)));
+  }
+}
+export function prepareHistoryRetention(candidate, records, previous, next) {
+  const map = new Map(records.map(r => [r.id, r]));
+  const wanted = comparableSnapshot(candidate.snapshot);
+  for (const record of records) {
+    const resolved = materializeHistory(record, map, previous);
+    if (!resolved.snapshot || comparableSnapshot(resolved.snapshot) !== wanted) continue;
+    const occurrences = [...(record.occurrences || []), { savedAt: candidate.savedAt, revision: previous.revision || null, updatedAt: previous.updatedAt || null }];
+    return { record: validateHistory({ ...record, occurrences }), reused: true };
+  }
+  const compact = { ...candidate, snapshot: { ...candidate.snapshot } }, sourceText = canonicalJSON(pickSource(candidate.snapshot));
+  for (const record of records) {
+    const resolved = materializeHistory(record, map, previous), sourceData = resolved.snapshot || resolved;
+    if (canonicalJSON(pickSource(sourceData)) !== sourceText) continue;
+    let owner = record; while (owner.sourceReferenceID !== undefined) owner = map.get(owner.sourceReferenceID);
+    compact.sourceReferenceID = owner.id; for (const key of HISTORY_SOURCE_FIELDS) delete compact.snapshot[key]; break;
+  }
+  const nextVariants = new Map((next.variants || []).map(v => [v.id, canonicalJSON(v)]));
+  if (previous.variants?.length && previous.variants.every(v => nextVariants.get(v.id) === canonicalJSON(v))) {
+    compact.variantIDs = previous.variants.map(v => v.id); delete compact.snapshot.variants;
+    const active = previous.variants.find(v => v.id === previous.activeVariantID);
+    if (active && Object.hasOwn(previous, 'phrases') && Object.hasOwn(previous, 'profile') && canonicalJSON(active.phrases || []) === canonicalJSON(previous.phrases || []) && canonicalJSON(active.profile ?? null) === canonicalJSON(previous.profile ?? null)) {
+      compact.activeVariantReferenceID = active.id; delete compact.snapshot.phrases; delete compact.snapshot.profile;
+    }
+  }
+  return { record: validateHistory(compact), reused: false };
+}
+async function retainSnapshot(tx, candidate, previous, next) {
+  if (!candidate) return;
+  const store = tx.objectStore('history'), records = await request(store.index('lessonID').getAll(candidate.lessonID));
+  const retained = prepareHistoryRetention(candidate, records, previous, next);
+  await request(store.put(retained.record));
+}
+function embeddedHistories(input) {
+  fail(input.preparationHistory === undefined || Array.isArray(input.preparationHistory), 'Invalid embedded preparation history.');
+  return (input.preparationHistory || []).map((entry, index) => { fail(plain(entry), 'Invalid historical snapshot.'); return validateHistory({ ...entry, id: validID(entry.id) ? entry.id : input.id + '-legacy-' + index, lessonID: input.id }); });
+}
+function walkReferences(value, visit, key = '') {
+  if (RAW_KEYS.has(key)) {
+    if (nativeMetadataReference(value)) {
+      fail(validID(value.nativeMetadataFileID) && /^[a-f0-9]{64}$/.test(value.metadataSHA256), 'Invalid native metadata reference descriptor.');
+      visit(value.nativeMetadataFileID, 'nativeMetadataFileID', value.metadataSHA256);
+    }
+    return;
+  }
+  if (value === null || value === undefined) return;
+  if (FILE_KEYS.has(key)) { fail(validID(value), 'Invalid source-file reference.'); visit(value, key); return; }
+  if (FILE_ARRAY_KEYS.has(key)) { fail(Array.isArray(value) && value.length <= STORAGE_LIMITS.totalFiles && new Set(value).size === value.length && value.every(validID), 'Invalid source-file reference list.'); value.forEach(id => visit(id, key)); return; }
+  if (Array.isArray(value)) value.forEach(item => walkReferences(item, visit));
+  else if (plain(value)) for (const [name, child] of Object.entries(value)) walkReferences(child, visit, name);
+}
+export function remapFileReferences(value, fileMap, lessonMap = new Map(), key = '') {
+  if (RAW_KEYS.has(key)) return nativeMetadataReference(value) ? { ...cloneJSON(value), nativeMetadataFileID: fileMap.get(value.nativeMetadataFileID) || value.nativeMetadataFileID } : cloneJSON(value);
+  if (FILE_KEYS.has(key)) return fileMap.get(value) || value;
+  if (FILE_ARRAY_KEYS.has(key)) return value.map(id => fileMap.get(id) || id);
+  if (key === 'lessonID' && typeof value === 'string') return lessonMap.get(value) || value;
+  if (Array.isArray(value)) return value.map(v => remapFileReferences(v, fileMap, lessonMap));
+  if (plain(value)) return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, remapFileReferences(child, fileMap, lessonMap, name)]));
+  return value;
+}
+export function validateImportPlanShape(plan) {
+  fail(plain(plan) && Array.isArray(plan.lessons) && Array.isArray(plan.files) && plan.lessons.length <= STORAGE_LIMITS.totalLessons && plan.files.length <= STORAGE_LIMITS.totalFiles, 'Invalid or oversized library migration plan. Current library is unchanged.');
+  fail(plan.histories === undefined || Array.isArray(plan.histories), 'Invalid preparation history list.');
+  const lessons = plan.lessons.map(validateLesson), histories = [...(plan.histories || []).map(validateHistory), ...plan.lessons.flatMap(embeddedHistories)];
+  const ids = new Set(lessons.map(l => l.id)), fileIDs = new Set(), historyIDs = new Set();
+  fail(ids.size === lessons.length && histories.length <= STORAGE_LIMITS.totalHistories, 'Migration repeats a lesson ID or exceeds the history limit.');
+  let total = 0, metadata = lessons.reduce((n, lesson) => n + encoder.encode(canonicalJSON(lesson)).length, 0);
+  const files = plan.files.map(source => {
+    validateFileRecord(source); fail(ids.has(source.lessonID) && !fileIDs.has(source.id) && source.blob instanceof Blob && source.blob.size === source.bytes, 'Migration source is unreadable, duplicated, or has no lesson. Current library is unchanged.');
+    fileIDs.add(source.id); total += source.bytes; metadata += encoder.encode(canonicalJSON(fileMetadata(source))).length;
+    return { ...fileMetadata(source), blob: source.blob };
+  });
+  const byFile = new Map(files.map(f => [f.id, f]));
+  for (const source of files) walkReferences(fileMetadata(source), id => { const target = byFile.get(id); fail(target && target.lessonID === source.lessonID, 'A derived media reference is absent or belongs to another lesson.'); });
+  for (const lesson of lessons) walkReferences(lesson, (id, key, descriptorHash) => {
+    const target = byFile.get(id); fail(target, 'A lesson references source material absent from this import.');
+    if (descriptorHash !== undefined) {
+      fail(target.role === 'preservedNativeMetadata' && target.sha256 === descriptorHash && descriptorHash === lesson.nativeMetadataSHA256, 'Invalid native metadata descriptor source/hash.'); return;
+    }
+    if (key === 'nativeMetadataFileID' && target.lessonID !== lesson.id) fail(target.role === 'preservedNativeMetadata' && target.sha256 === lesson.nativeMetadataSHA256, 'Invalid shared native metadata reference.');
+    else fail(target.lessonID === lesson.id, 'A lesson source reference points to another lesson.');
+  });
+  const historyMap = new Map(histories.map(h => [h.id, h])), lessonMap = new Map(lessons.map(l => [l.id, l]));
+  for (const history of histories) {
+    fail(ids.has(history.lessonID) && !historyIDs.has(history.id), 'Invalid or duplicate historical snapshot link.'); historyIDs.add(history.id);
+    const materialized = materializeHistory(history, historyMap, lessonMap.get(history.lessonID));
+    walkReferences(materialized, (id, key, descriptorHash) => { const target = byFile.get(id); fail(target, 'A historical snapshot references source material absent from this import.'); if (descriptorHash !== undefined) fail(target.role === 'preservedNativeMetadata' && target.sha256 === descriptorHash, 'Invalid historical native metadata descriptor.'); });
+    metadata += encoder.encode(canonicalJSON(history)).length;
+  }
+  fail(total <= STORAGE_LIMITS.batchBytes, 'Library media exceeds the 32 MiB mobile-library limit. Current library is unchanged.');
+  fail(metadata <= STORAGE_LIMITS.metadataBytes, 'Library metadata/history exceeds the 16 MiB mobile-library limit. Current library is unchanged.');
+  // Mirrors final backup structure, including the digest field, before writes.
+  canonicalBackupJSON({ format: FORMAT, version: 2, createdAt: '', lessons, histories, files: files.map(source => ({ ...fileMetadata(source), base64: '' })), manifestSHA256: '' });
+  return { lessons, files, histories };
+}
+function request(req) { return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error || new Error('Storage request failed.')); }); }
+function completed(tx) { const done = new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error || new Error('Library transaction aborted; no partial changes were saved.')); tx.onerror = () => {}; }); done.catch(() => {}); return done; }
+function transaction(db, stores, mode) { try { return db.transaction(stores, mode, { durability: 'strict' }); } catch { return db.transaction(stores, mode); } }
+async function atomic(db, names, fn) {
+  const tx = transaction(db, names, 'readwrite'), done = completed(tx);
+  try { const result = await fn(tx); await done; return result; }
+  catch (error) { try { tx.abort(); } catch {} await done.catch(() => {}); if (error?.name === 'QuotaExceededError') throw new Error('Device storage is full. No partial changes were saved; export an independent backup before clearing space.'); throw error; }
+}
+function base64(bytes) { let text = ''; for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384)); return btoa(text); }
+function unbase64(text, expected) {
+  fail(typeof text === 'string' && text.length === 4 * Math.ceil(expected / 3) && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text), 'Invalid backup file encoding.');
+  let raw; try { raw = atob(text); } catch { throw new Error('Invalid backup file encoding.'); }
+  fail(raw.length === expected, 'Backup file length mismatch.'); return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function revisedLesson(next, previous) {
+  if (previous && next.revision !== previous.revision) throw new Error('This lesson changed in another tab. Reopen it before saving; your draft has not replaced it.');
+  const now = new Date().toISOString();
+  const saved = validateLesson({ ...next, createdAt: previous?.createdAt || next.createdAt || now, updatedAt: now, revision: crypto.randomUUID() });
+  const changed = previous && (previous.originalText !== next.originalText || previous.sourceText !== next.sourceText ||
+    canonicalJSON(previous.phrases || []) !== canonicalJSON(next.phrases || []) || canonicalJSON(previous.profile || null) !== canonicalJSON(next.profile || null) ||
+    canonicalJSON(previous.extraction || null) !== canonicalJSON(next.extraction || null) || canonicalJSON(previous.variants || []) !== canonicalJSON(next.variants || []) || previous.activeVariantID !== next.activeVariantID);
+  const snapshot = changed ? validateHistory({ id: crypto.randomUUID(), lessonID: next.id, savedAt: now, snapshot: activeLesson(previous) }) : null;
+  return { saved, snapshot };
+}
+async function prepareFiles(lessonID, inputs) {
+  fail(validID(lessonID) && Array.isArray(inputs) && inputs.length <= STORAGE_LIMITS.filesPerBatch, 'Choose at most 20 source files in one import.');
+  let total = 0; const prepared = [];
+  for (const input of inputs) {
+    const blob = input instanceof Blob ? input : input?.blob; fail(blob instanceof Blob, 'A source file could not be read. No files were added.'); total += blob.size;
+    fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, 'Source files must be at most 16 MiB each and 32 MiB per library. No files were added.');
+    const originalName = input.name || input.originalName || 'Untitled source';
+    const record = { id: crypto.randomUUID(), lessonID, originalName, originalNames: [originalName], type: blob.type || input.type || '', bytes: blob.size, sha256: await sha256(blob), addedAt: new Date().toISOString(), blob };
+    validateFileRecord(record); prepared.push(record);
+  }
+  return prepared;
+}
+async function putSources(tx, lessonID, prepared) {
+  const store = tx.objectStore('files'), existing = await request(store.index('lessonID').getAll(lessonID)), results = [];
+  for (const source of prepared) {
+    const identical = existing.find(f => f.sha256 === source.sha256 && f.bytes === source.bytes);
+    if (identical) {
+      const names = [...new Set([...(identical.originalNames || [identical.originalName]), source.originalName])]; fail(names.length <= 100, 'Too many names for identical source material. No files were added.');
+      identical.originalNames = names; await request(store.put(identical)); results.push({ ...fileMetadata(identical), reused: true });
+    } else { await request(store.put(source)); existing.push(source); results.push({ ...fileMetadata(source), reused: false }); }
+  }
+  return results;
+}
+async function checkBudget(tx) {
+  const [lessons, files, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll())));
+  fail(lessons.length <= STORAGE_LIMITS.totalLessons && files.length <= STORAGE_LIMITS.totalFiles && histories.length <= STORAGE_LIMITS.totalHistories, 'Local library exceeds its lesson/source/history count limit. No changes were saved.');
+  fail(files.reduce((total, f) => total + f.bytes, 0) <= STORAGE_LIMITS.batchBytes, 'Local library exceeds the 32 MiB source limit. No changes were saved.');
+  let total = 0;
+  for (const record of [...lessons, ...histories, ...files.map(fileMetadata)]) { total += encoder.encode(canonicalJSON(record)).length; fail(total <= STORAGE_LIMITS.metadataBytes, 'Local metadata/history exceeds the 16 MiB limit. No changes were saved; existing material is retained.'); }
+  // Validate the combined result, including remapped references, before committing it.
+  validateImportPlanShape({ lessons, files, histories });
+}
+
+export async function openStore(options = {}) {
+  if (!globalThis.indexedDB) throw new Error('This browser does not provide local library storage. Use Safari in a normal browsing window.');
+  const opened = indexedDB.open(options.name || 'neutral-hypothesis-web', DB_VERSION);
+  opened.onupgradeneeded = () => {
+    const db = opened.result, tx = opened.transaction;
+    if (!db.objectStoreNames.contains('lessons')) db.createObjectStore('lessons', { keyPath: 'id' });
+    if (!db.objectStoreNames.contains('files')) { const files = db.createObjectStore('files', { keyPath: 'id' }); files.createIndex('lessonID', 'lessonID'); }
+    if (!db.objectStoreNames.contains('history')) {
+      const history = db.createObjectStore('history', { keyPath: 'id' }); history.createIndex('lessonID', 'lessonID');
+      const cursor = tx.objectStore('lessons').openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result; if (!row) return;
+        try { for (const entry of embeddedHistories(row.value)) history.put(entry); row.update(activeLesson(row.value)); row.continue(); }
+        catch { tx.abort(); }
+      };
+    }
+  };
+  opened.onblocked = () => options.onBlocked?.('Close older app tabs so the local library can upgrade.');
+  const db = await request(opened); db.onversionchange = () => { db.close(); options.onVersionChange?.(); };
+  async function all(store, index, key) { const tx = transaction(db, [store], 'readonly'), done = completed(tx); const source = index ? tx.objectStore(store).index(index) : tx.objectStore(store); const result = await request(source.getAll(key)); await done; return result; }
+  async function get(store, id) { const tx = transaction(db, [store], 'readonly'), done = completed(tx); const result = await request(tx.objectStore(store).get(id)); await done; return result; }
+  async function viewLesson(lesson, tx) { return lesson ? { ...lesson, preparationHistoryCount: await request(tx.objectStore('history').index('lessonID').count(lesson.id)) } : null; }
+  async function verifiedCurrentFiles(files) {
+    const records = new Map((await all('files')).map(f => [f.id, f])), integrity = new Map();
+    for (const source of files) { const current = records.get(source.id); if (current) integrity.set(source.id, { metadata: canonicalJSON(fileMetadata(current)), valid: current.blob instanceof Blob && current.blob.size === current.bytes && await sha256(current.blob) === current.sha256 }); }
+    return integrity;
+  }
+  async function commitPlan(plan) {
+    const checked = validateImportPlanShape(plan);
+    for (const source of checked.files) fail(await sha256(source.blob) === source.sha256, 'Migration source checksum failed: ' + source.originalName + '. Current library is unchanged.');
+    const integrity = await verifiedCurrentFiles(checked.files);
+    return atomic(db, ['lessons', 'files', 'history'], async tx => {
+      const ls = tx.objectStore('lessons'), fs = tx.objectStore('files'), hs = tx.objectStore('history');
+      const currentLessons = new Map((await request(ls.getAll())).map(l => [l.id, l]));
+      const currentFiles = new Map((await request(fs.getAll())).map(f => [f.id, f]));
+      const lessonMap = new Map(), fileMap = new Map(), allocated = new Map();
+      for (const lesson of checked.lessons) { const current = currentLessons.get(lesson.id); lessonMap.set(lesson.id, current && canonicalJSON(current) !== canonicalJSON(lesson) ? crypto.randomUUID() : lesson.id); }
+      // Fork reused lessons when a source must be remapped; propagate shared metadata references.
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const source of checked.files) {
+          const current = currentFiles.get(source.id), candidate = { ...source, lessonID: lessonMap.get(source.lessonID) }, verified = integrity.get(source.id);
+          const reusable = current && verified?.valid && verified.metadata === canonicalJSON(fileMetadata(current)) && verified.metadata === canonicalJSON(fileMetadata(candidate));
+          if (current && !reusable) { if (!allocated.has(source.id)) allocated.set(source.id, crypto.randomUUID()); fileMap.set(source.id, allocated.get(source.id)); }
+          else fileMap.set(source.id, source.id);
+        }
+        for (const lesson of checked.lessons) {
+          if (!currentLessons.has(lesson.id) || lessonMap.get(lesson.id) !== lesson.id) continue;
+          let remapped = checked.files.some(f => f.lessonID === lesson.id && fileMap.get(f.id) !== f.id);
+          walkReferences(lesson, id => { if (fileMap.get(id) !== id) remapped = true; });
+          if (remapped) { lessonMap.set(lesson.id, crypto.randomUUID()); changed = true; }
+        }
+      }
+      const result = { restoredLessonIDs: [], reusedLessonIDs: [], restoredFiles: 0, reusedFiles: 0, restoredHistories: 0, reusedHistories: 0 };
+      for (const lesson of checked.lessons) {
+        const id = lessonMap.get(lesson.id), mapped = remapFileReferences(lesson, fileMap, lessonMap);
+        mapped.id = id;
+        if (id !== lesson.id) { mapped.restoredFromID = lesson.id; mapped.restoredAt = new Date().toISOString(); }
+        const existing = currentLessons.get(id);
+        if (existing && canonicalJSON(existing) === canonicalJSON(mapped)) result.reusedLessonIDs.push(id);
+        else { await request(ls.put(validateLesson(mapped))); result.restoredLessonIDs.push(id); }
+      }
+      for (const source of checked.files) {
+        const id = fileMap.get(source.id), candidate = { ...remapFileReferences(fileMetadata(source), fileMap, lessonMap), blob: source.blob, id, lessonID: lessonMap.get(source.lessonID) };
+        if (id === source.id && currentFiles.has(id)) result.reusedFiles++;
+        else { await request(fs.put(candidate)); result.restoredFiles++; }
+      }
+      const currentHistories = new Map((await request(hs.getAll())).map(h => [h.id, h])), mappedHistories = [], historyIDs = new Map();
+      for (const history of checked.histories) {
+        const mapped = remapFileReferences(history, fileMap, lessonMap); mapped.lessonID = lessonMap.get(history.lessonID);
+        if (mapped.snapshot?.id === history.lessonID) mapped.snapshot.id = mapped.lessonID;
+        mappedHistories.push(mapped); const current = currentHistories.get(mapped.id);
+        historyIDs.set(mapped.id, current && canonicalJSON(current) !== canonicalJSON(mapped) ? crypto.randomUUID() : mapped.id);
+      }
+      let historyChanged = true;
+      while (historyChanged) {
+        historyChanged = false;
+        for (const mapped of mappedHistories) {
+          const current = currentHistories.get(mapped.id);
+          if (!current || historyIDs.get(mapped.id) !== mapped.id) continue;
+          const candidate = { ...mapped, ...(mapped.sourceReferenceID === undefined ? {} : { sourceReferenceID: historyIDs.get(mapped.sourceReferenceID) }) };
+          if (canonicalJSON(current) !== canonicalJSON(candidate)) { historyIDs.set(mapped.id, crypto.randomUUID()); historyChanged = true; }
+        }
+      }
+      for (const mapped of mappedHistories) {
+        const id = historyIDs.get(mapped.id), candidate = { ...mapped, id, ...(mapped.sourceReferenceID === undefined ? {} : { sourceReferenceID: historyIDs.get(mapped.sourceReferenceID) }) };
+        const current = currentHistories.get(id);
+        if (current && canonicalJSON(current) === canonicalJSON(candidate)) result.reusedHistories++;
+        else { await request(hs.put(validateHistory(candidate))); result.restoredHistories++; }
+      }
+      await checkBudget(tx); return result;
+    });
+  }
+  async function decodeBackup(input) {
+    if (input instanceof Blob) {
+      fail(input.size <= STORAGE_LIMITS.backupBytes, 'Backup exceeds the 64 MiB encoded mobile limit. Current library is unchanged.');
+      const prefix = new TextDecoder().decode(await input.slice(0, 10).arrayBuffer());
+      if (prefix.startsWith('NHBACKUP')) throw new Error('This is a native-app backup. Use the native backup converter, not web restore.');
+      input = await input.text();
+    }
+    let backup;
+    if (typeof input === 'string') {
+      if (input.startsWith('NHBACKUP')) throw new Error('This is a native-app backup. Use the native backup converter, not web restore.');
+      fail(encoder.encode(input).length <= STORAGE_LIMITS.backupBytes, 'Backup exceeds the 64 MiB encoded mobile limit. Current library is unchanged.');
+      try { backup = JSON.parse(input); } catch { throw new Error('Backup is not valid web-library JSON. Current library is unchanged.'); }
+    } else backup = input;
+    fail(plain(backup) && backup.format === FORMAT && [1, 2].includes(backup.version) && Array.isArray(backup.lessons) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed web backup. Current library is unchanged.');
+    const { manifestSHA256, ...payload } = backup, canonical = canonicalBackupJSON(payload);
+    assertBackupEncodedSize(backup);
+    fail(await sha256(canonical) === manifestSHA256, 'Backup manifest checksum failed. Current library is unchanged.');
+    const files = []; let total = 0;
+    for (const source of backup.files) {
+      validateFileRecord(source); total += source.bytes; fail(total <= STORAGE_LIMITS.batchBytes, 'Backup media exceeds the 32 MiB mobile-library limit. Current library is unchanged.');
+      const bytes = unbase64(source.base64, source.bytes); fail(await sha256(bytes) === source.sha256, 'Backup source checksum failed: ' + source.originalName + '. Current library is unchanged.');
+      const { base64: ignored, ...metadata } = source; files.push({ ...metadata, blob: new Blob([bytes], { type: source.type }) });
+    }
+    return { backup, plan: validateImportPlanShape({ lessons: backup.lessons, files, histories: backup.histories || [] }) };
+  }
+  async function makeBackupObject() {
+    const tx = transaction(db, ['lessons', 'files', 'history'], 'readonly'), done = completed(tx);
+    const [lessons, records, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll()))); await done;
+    const checked = validateImportPlanShape({ lessons, files: records, histories });
+    const files = [];
+    for (const source of checked.files.sort((a, b) => a.id.localeCompare(b.id))) {
+      fail(await sha256(source.blob) === source.sha256, 'Stored source integrity failed: ' + source.originalName + '. No backup was returned.');
+      files.push({ ...fileMetadata(source), base64: base64(new Uint8Array(await source.blob.arrayBuffer())) });
+    }
+    const payload = { format: FORMAT, version: 2, createdAt: new Date().toISOString(), lessons: checked.lessons.sort((a, b) => a.id.localeCompare(b.id)), histories: checked.histories.sort((a, b) => a.id.localeCompare(b.id)), files };
+    const backup = { ...payload, manifestSHA256: await sha256(canonicalBackupJSON(payload)) };
+    assertBackupEncodedSize(backup);
+    return backup;
+  }
+  const api = {
+    async listLessons() { const tx = transaction(db, ['lessons', 'history'], 'readonly'), done = completed(tx), lessons = await request(tx.objectStore('lessons').getAll()); const result = await Promise.all(lessons.map(l => viewLesson(l, tx))); await done; return result.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))); },
+    async getLesson(id) { const tx = transaction(db, ['lessons', 'history'], 'readonly'), done = completed(tx), lesson = await request(tx.objectStore('lessons').get(id)); const result = await viewLesson(lesson, tx); await done; return result; },
+    async getPreparationHistory(id) {
+      const tx = transaction(db, ['history', 'lessons'], 'readonly'), done = completed(tx);
+      const records = await request(tx.objectStore('history').index('lessonID').getAll(id)), lesson = await request(tx.objectStore('lessons').get(id)); await done;
+      const map = new Map(records.map(r => [r.id, r]));
+      return records.map(r => materializeHistory(r, map, lesson)).sort((a, b) => String(a.savedAt || '').localeCompare(String(b.savedAt || '')));
+    },
+    async saveLesson(input) { return (await api.saveLessonWithFiles(input, [])).lesson; },
+    async saveLessonWithFiles(input, inputs = []) {
+      fail(input?.preparationHistory === undefined || input.preparationHistory.length === 0, 'Import legacy embedded history with web backup restore; active lesson saves use the separate history store.');
+      const next = validateLesson(input), prepared = await prepareFiles(next.id, inputs);
+      return atomic(db, ['lessons', 'files', 'history'], async tx => {
+        const store = tx.objectStore('lessons'), previous = await request(store.get(next.id)), { saved, snapshot } = revisedLesson(next, previous);
+        await preserveReferencedVersions(tx, previous, saved);
+        await request(store.put(saved)); await retainSnapshot(tx, snapshot, previous, saved);
+        const files = await putSources(tx, next.id, prepared); await checkBudget(tx);
+        return { lesson: await viewLesson(saved, tx), files };
+      });
+    },
+    async addFiles(lessonID, inputs) {
+      const prepared = await prepareFiles(lessonID, inputs);
+      return atomic(db, ['lessons', 'files', 'history'], async tx => { fail(await request(tx.objectStore('lessons').get(lessonID)), 'Save the lesson before attaching source files. No files were added.'); const result = await putSources(tx, lessonID, prepared); await checkBudget(tx); return result; });
+    },
+    async getFiles(lessonID) { return (await all('files', 'lessonID', lessonID)).sort((a, b) => String(a.addedAt || '').localeCompare(String(b.addedAt || ''))); },
+    async getBlob(fileID) { const record = await get('files', fileID); return record?.blob || null; },
+    async requestPersistence() {
+      let granted = false, estimate = null; const available = Boolean(globalThis.navigator?.storage);
+      if (available) { try { granted = Boolean(await navigator.storage.persisted?.()); if (!granted && navigator.storage.persist) granted = Boolean(await navigator.storage.persist()); } catch {} try { estimate = await navigator.storage.estimate?.() || null; } catch {} }
+      return { available, granted, estimate, note: 'Browser storage can still be cleared. Keep independent backups.' };
+    },
+    async exportBackup() { return (await api.exportBackupBlob()).backup; },
+    async exportBackupBlob() {
+      const backup = await makeBackupObject(), blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+      fail(blob.size <= STORAGE_LIMITS.backupBytes, 'Serialized backup exceeds the 64 MiB encoded mobile limit. No incomplete backup was returned.');
+      const verified = await decodeBackup(blob);
+      return { backup, blob, verification: { readBack: true, manifestSHA256: verified.backup.manifestSHA256, serializedBytes: blob.size, lessonsChecked: verified.plan.lessons.length, sourcesChecked: verified.plan.files.length, historiesChecked: verified.plan.histories.length, scope: 'Serialized Blob parsed and manifest/source/shape validated; not an observed filesystem or phone restore.' } };
+    },
+    async importBackup(input) { return commitPlan((await decodeBackup(input)).plan); },
+    async importLibrary(plan) { return commitPlan(plan); },
+    async importPreview(plan) { return commitPlan(plan); },
+    close() { db.close(); },
+  };
+  return api;
+}

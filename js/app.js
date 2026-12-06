@@ -1,0 +1,469 @@
+import { openStore, sha256, STORAGE_LIMITS } from './storage.js';
+import { extractSources, decodeSourceText } from './import.js';
+import { prepareLesson, findProfile, proposeContours, DEFAULT_SETTINGS, getVarisaiOptions, normalizedSettings, profileDeclarations } from './music.js';
+import { ClarinetPlayer } from './audio.js';
+import { previewNativeBackup } from './native-backup.js';
+import { recognizeLocal, stopOCR } from './ocr.js';
+import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
+
+const ACTIVITIES = ['varisai', 'song', 'alapana', 'kalpanaSwara'];
+const LABELS = { varisai: 'Varisais', song: 'Song', alapana: 'Alapana', kalpanaSwara: 'Kalpana swaram' };
+const DESCRIPTIONS = { varisai: 'Begin with the raga paths, then try a pattern.', song: 'Listen to a line, follow its swaras, then practise it yourself.', alapana: 'Explore the source sketches or a clearly labelled path study.', kalpanaSwara: 'Practise the source swaras, or a clearly labelled generated study.' };
+const root = document.querySelector('#app'), player = new ClarinetPlayer();
+const state = { store: null, catalog: [], lessons: [], lesson: null, files: [], view: 'library', draft: null, retainedDraft:null,preview: null, offlineReady: false, offlineVersion: null,pendingVersion:null, busy: false, currentPhrase: null, backup: null, backupURL:null, importPlan: null, recording: null, pending: [], audioURLs: [],captureExports:new Map(),captureDownloads:new Map(),captureError:null, lastRenderedView: null };
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const jsonClone = value => JSON.parse(JSON.stringify(value));
+const cacheName = version => 'raga-practice-'+encodeURIComponent(new URL('../',import.meta.url).pathname)+'-'+version;
+const bytes = value => value < 1024 ? `${value} B` : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 ** 2).toFixed(1)} MB`;
+const noteLabel = event => event.kind === 'rest' ? '—' : event.kind === 'hold' ? '↔' : event.name + (event.octave > 0 ? '′'.repeat(Math.min(8, event.octave)) : '.'.repeat(Math.min(8, -event.octave)));
+const button = (text, id, secondary = false, extra = '') => `<button class="button${secondary ? ' secondary' : ''}" id="${id}" ${extra}>${text}</button>`;
+const filesInput = (id, label, accept, multiple = false) => `<label class="file-picker"><span class="file-label">${label}</span><input id="${id}" type="file" accept="${accept}" ${multiple ? 'multiple' : ''}></label>`;
+function toast(message, error = false) {
+  const target = document.querySelector('#notice'); target.textContent = message; target.classList.toggle('error', error); target.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { target.hidden = true; }, error ? 15000 : 7000);
+}
+let preparationController=null, preparationTermination=null;
+async function startPreparation() {
+  const controller=new AbortController(); preparationController=controller;
+  const cancel=document.querySelector('#cancel-preparation');if(cancel){cancel.hidden=false;cancel.disabled=false;}
+  try { await prepareSources(null,controller.signal); }
+  catch(error){if(controller.signal.aborted){const cancelled=new DOMException("Cancelled","AbortError");cancelled.preparationCancelled=true;throw cancelled;}throw error;}
+  finally { try{await preparationTermination;}finally{preparationTermination=null;preparationController=null;if(cancel){cancel.hidden=true;cancel.disabled=true;}} }
+}
+async function action(callback) {
+  if (state.busy) return; state.busy = true;
+  const controls = [...root.querySelectorAll('button,input,textarea,select')].map(element => ({element, disabled:element.disabled})); controls.forEach(({element}) => element.disabled = true);
+  try { await callback(); } catch (error) { if(error.name==='AbortError'){if(error.preparationCancelled)toast('Preparation cancelled. Your source draft remains available.');else toast('The action was interrupted.',true);return;} console.error(error); toast(error.message || 'The action could not finish. Your saved sources remain unchanged.', true); }
+  finally { state.busy = false; controls.forEach(({element,disabled}) => { if(element.isConnected) element.disabled=disabled; }); if (state.view === 'import') bindImportBusy(false); else render(); }
+}
+function bindImportBusy(value) { root.querySelectorAll('button').forEach(b => { b.disabled = b.id==='cancel-preparation'?true:value; }); }
+function header() {
+  return `<header class="topbar"><button class="brand" id="home" aria-label="Raga practice, lessons"><img src="assets/icon-192.png" alt=""><span>Raga practice</span></button><nav class="top-actions" aria-label="Library actions"><button class="text-button" id="backup-nav">Backup</button><button class="text-button" id="offline-nav">${state.offlineReady ? 'Offline ready' : 'Offline setup'}</button></nav></header>`;
+}
+function offlineCard() {
+  return `<aside class="offline-card"><div><div class="offline-state"><span class="dot"></span>${state.offlineReady ? 'Downloaded for offline use' : 'One download, then practise offline'}</div><p class="quiet">${state.offlineReady ? 'Keep a backup in Files. Device storage can still be cleared.' : 'Includes the clarinet, PDF reading and local image recognition.'}</p></div>${state.offlineReady ? '<button class="text-button" id="offline-check">Check offline download</button>' : button('Download for offline', 'download-offline', false)}</aside>`;
+}
+function libraryView() {
+  const cards = state.lessons.map(lesson => `<article class="card lesson-card"><div class="tags"><span class="tag">${esc(lesson.profile?.name || 'Raga to check')}</span>${lesson.nativeArchiveSHA256 ? '<span class="tag source">Native library import</span>' : ''}</div><h3>${esc(lesson.title)}</h3><p class="quiet">${(lesson.phrases ?? []).filter(p => p.activity === 'song').length} song choices · ${ACTIVITIES.filter(a => (lesson.phrases ?? []).some(p => p.activity === a)).length} activities</p><div class="button-row"><button class="button full" data-open="${esc(lesson.id)}">${lesson.currentActivity ? 'Continue practice' : 'Start practice'}</button></div></article>`).join('');
+  return `<main class="shell"><section class="hero"><div class="eyebrow">Your personal practice</div><h1>From your notes<br>to your next practice.</h1><p class="lead">Bring a song, choose its raga, and follow a simple journey: varisais, song, alapana and kalpana swaram.</p><div class="button-row">${button('＋ Add a song', 'add-song')}${button('Try a sample journey', 'try-sample', true)}</div></section>${state.retainedDraft?`<aside class="offline-card"><p class="quiet">You have an unfinished source draft. It is not saved yet; finish before closing this app.</p><button class="button secondary" id="resume-draft">Resume draft</button><button class="text-button" id="discard-draft">Discard unsaved draft</button></aside>`:''}${offlineCard()}<section><div class="section-top"><h2>Your songs</h2>${state.lessons.length ? `<span class="quiet">${state.lessons.length} saved on this device</span>` : ''}</div>${cards ? `<div class="cards">${cards}</div>` : `<div class="card empty"><p>Your library starts with one song.</p><p class="quiet small-spacer">Paste a note, add files, or import your native app backup.</p><button class="text-button" id="import-library">Import an existing library</button></div>`}</section><p class="backup-note">Your notes and files stay in this browser’s local library. Imported text and generated studies are drafts; compare them with your source. No lyrics-to-melody transcription.</p></main>`;
+}
+function draftFilesView(){return state.draft.files.map((f,i)=>`<div class="source-file"><span>${esc(f.name)} (${bytes(f.size)})</span><button class="text-button" type="button" data-remove-draft-file="${i}">Remove from draft</button></div>`).join('');}
+function importView() {
+  const draft = state.draft;
+  const raga = draft.ragaName || '';
+  return `<main class="shell"><button class="text-button" id="cancel-import">← Your songs</button><section class="hero"><div class="eyebrow">1 · Bring your sources</div><h1>${draft.existing ? 'Prepare your song' : 'Add a song'}</h1><p class="lead">Paste the Apple Notes text, then add its PDFs or images from Files. Recordings are retained for source listening.</p></section><div class="card"><form id="source-form"><div class="field"><label for="song-title">Song title</label><input id="song-title" name="title" maxlength="500" value="${esc(draft.title)}" required autocomplete="off" placeholder="The song you want to practise"></div><div class="field"><label for="note-text">Your note</label><textarea class="note-input" id="note-text" name="text" placeholder="Raga: Mohanam&#10;Song:&#10;S R2 G3 P D2 S'">
+${esc(draft.originalText)}</textarea><small>Uppercase swaras; apostrophe for upper register, dot for lower. Unmarked notes use a provisional one-beat duration.</small></div>${filesInput('source-files', '＋ Add PDFs, images or recordings from Files', '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.text,.md,.wav,.m4a,.mp3,.aac,.ogg,.mp4', true)}<div id="chosen-files" class="source-summary">${draft.files.length ? draftFilesView() : 'Files are copied into your local library; originals stay untouched. This version supports 16 MiB per file and 32 MiB of source media per library.'}</div><div class="field"><label for="raga-name">Raga (optional)</label><input id="raga-name" name="raga" list="raga-list" value="${esc(raga)}" placeholder="Use the raga declared in your note" autocomplete="off"><datalist id="raga-list">${state.catalog.map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist><small>Leave blank to use the note’s raga or explicit declared paths. A scale outline does not establish authentic gamakas.</small></div>${draft.existing&&state.lesson.sourceText!=null?`<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="reuse-reading" ${draft.reviewText!=null?'checked':''}>Use the saved reviewed reading; originals will not be re-read.</label>`:''}<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="use-ocr" ${draft.useOCR !== false ? 'checked' : ''}>Read scanned pages and images locally (English/transliterated text)</label><div class="button-row">${button('Prepare all activities', 'prepare-source', false, 'type="submit"')}${button('Cancel preparation','cancel-preparation',true,'type="button" hidden disabled')}</div><p class="quiet small-spacer" id="prepare-progress" role="status"></p></form></div><p class="backup-note">Unreadable or ambiguous notation stays a review item. Nothing is guessed from the title or lyrics.</p></main>`;
+}
+function issueBlock(issues, heading = 'Check before relying on these drafts') {
+  const list=Array.isArray(issues)?issues:typeof issues==='string'?[issues]:[];if(!list.length)return '';
+  return `<details class="issues"><summary>${esc(heading)} · ${list.length}</summary><ul>${list.map(text => `<li>${esc(typeof text==='string'?text:JSON.stringify(text))}</li>`).join('')}</ul></details>`;
+}
+function previewView() {
+  const result = state.preview;
+  return `<main class="shell"><button class="text-button" id="back-to-source">← Your sources</button><section class="hero"><div class="eyebrow">2 · Your practice is prepared</div><h1>${esc(state.draft.title)}</h1><p class="lead">${esc(result.profile?.name || 'Unresolved raga')} · originals retained · references are unconfirmed drafts.</p></section><div class="card"><div class="preview-counts">${ACTIVITIES.map(a => `<div class="preview-count"><strong>${result.phrases.filter(p => p.activity === a).length}</strong>${LABELS[a]}</div>`).join('')}</div><p class="quiet">Source notation and app-generated studies are labelled separately. Missing song notation cannot be recovered from lyrics or audio.</p>${issueBlock(result.issues)}<details><summary>Review extracted source text</summary><p>You can correct the draft reading here. The pasted original and imported files remain separately preserved.</p><textarea id="review-text" class="note-input" rows="10">
+${esc(state.draft.reviewText??result.sourceText)}</textarea><button class="text-button" id="reprepare-text">Reprepare from corrected reading</button></details><div class="button-row">${button(state.draft.reviewText!=null&&state.draft.reviewText!==result.sourceText?'Update preview':'Save and start practice', 'save-prepared')}${button('Change sources', 'back-to-source-2', true)}</div></div></main>`;
+}
+function availablePhrases(activity) { return (state.lesson.phrases ?? []).filter(p => p.activity === activity); }
+function effectiveBPM(phrase) { return state.lesson.settings.tempoOverride ? state.lesson.settings.bpm : phrase?.bpm ?? state.lesson.settings.bpm; }
+function movementLabel(phrase) {
+  const unmapped=phrase?.events.some(e=>(e.expressions?.length||e.nativeExpressions?.length)&&!e.contour?.length);
+  if(phrase?.events.some(e=>e.contour?.length))return unmapped?'Source curves retained · other marks unrendered':'Source pitch movement retained';
+  if(unmapped)return 'Unmapped source expression marks · plain guide';
+  if(!state.lesson.profile||phrase?.freeTime||state.lesson.settings.gamakaMode==='plain')return 'Plain pitches · timing draft';
+  return state.lesson.settings.gamakaMode==='contextual'?'Limited contextual proposals · draft':'Connected slides enabled · draft experiment';
+}
+function versionChoices(){return [...(state.lesson.activeWebVersion?[state.lesson.activeWebVersion]:[]),...(state.lesson.variants??[])];}
+function selectedPhrase() {
+  const activity = state.lesson.currentActivity || 'varisai', choices = availablePhrases(activity), saved = state.lesson.selections?.[activity];
+  return choices.find(p => p.id === saved) ?? (activity === 'varisai' ? choices.find(p => p.varisaiChoice === 'sarali') : null) ?? choices[0];
+}
+function journeyView() {
+  const lesson = state.lesson, activity = lesson.currentActivity || 'varisai', index = ACTIVITIES.indexOf(activity), phrase = selectedPhrase(); state.currentPhrase = phrase ?? null;
+  const choices = availablePhrases(activity), completed = lesson.completedActivities || [];
+  const notes = phrase ? phrase.events.map((event, i) => `<span class="note${event.boundary ? ' boundary' : ''}" data-note="${i}"><span>${esc(noteLabel(event))}</span><small>${event.beats === 1 ? '1 beat' : `${Math.round(event.beats * 100) / 100} beats`}</small></span>`).join('') : '';
+  const disabledOptions = activity === 'varisai' && lesson.profile ? getVarisaiOptions(lesson.profile, lesson.settings).filter(o => !o.available) : [];
+  const nativeVariants = versionChoices().length ? `<div class="field"><label for="variant-choice">Saved version</label><select id="variant-choice">${versionChoices().map(v => `<option value="${esc(v.id)}" ${lesson.activeVariantID === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select><small>Earlier web preparations are available under Original note and files. Native versions are retained; not every native queue is reproduced.</small></div>` : '';
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><div class="journey-title spacer"><div><div class="eyebrow">${esc(lesson.profile?.name || 'Explicit-pitch reference')}</div><h1>${esc(lesson.title)}</h1></div><button class="text-button" id="practice-settings">Settings</button></div><nav class="stepper" aria-label="Practice journey">${ACTIVITIES.map((a, i) => `<button class="step${a === activity ? ' active' : ''}${completed.includes(a) ? ' completed' : ''}" data-activity="${a}" ${a === activity ? 'aria-current="step"' : ''}><span class="step-number">${i + 1}</span>${LABELS[a]}</button>`).join('')}</nav><section class="card activity-card"><div class="eyebrow">${index + 1} · ${LABELS[activity]}</div><h2>${LABELS[activity]}</h2><p class="activity-intro">${DESCRIPTIONS[activity]}</p>${nativeVariants}${choices.length ? `<div class="field"><label for="phrase-choice">${activity === 'varisai' ? 'Choose a pattern' : 'Choose a source line or study'}</label><select id="phrase-choice">${choices.map(p => `<option value="${esc(p.id)}" ${p.id === phrase?.id ? 'selected' : ''}>${esc(p.title)}${p.generated ? ' · generated study' : ''}</option>`).join('')}</select></div><div class="tags"><span class="tag ${phrase.generated ? 'warning' : 'source'}">${phrase.generated ? 'Generated path study' : 'Source draft'}</span>${phrase.freeTime ? '<span class="tag warning">Alapana source · provisional time grid</span>' : ''}<span class="tag">Clarinet reference</span><span class="tag warning" id="motion-status">${esc(movementLabel(phrase))}</span></div><div class="notes-label">Follow the swaras${phrase.events.length > 120 ? ' · scroll for the full phrase' : ''}</div><div class="notes" aria-label="Phrase notation">${notes}</div><p class="source-info">${esc(phrase.source || 'Retained source; unconfirmed interpretation.')}</p>` : `<div class="empty"><h3>No playable ${LABELS[activity].toLowerCase()} yet</h3><p class="small-spacer">Add or correct the source notation${activity === 'varisai' ? ' and resolve the raga paths' : ''}. Nothing was guessed from lyrics.</p><button class="text-button" id="prepare-existing-empty">Prepare all activities from my sources</button></div>`}${disabledOptions.length ? `<details><summary>Other varisai options</summary>${disabledOptions.map(o => `<p><strong>${esc(o.name)}</strong> · ${esc(o.reason)}</p>`).join('')}</details>` : ''}<details><summary>Pitch movement</summary><div class="field"><label for="movement-mode">Reference style</label><select id="movement-mode" ${state.lesson.profile?'':'disabled'}><option value="plain" ${lesson.settings.gamakaMode === 'plain' ? 'selected' : ''}>Source reference</option><option value="connectedPath" ${!lesson.settings.gamakaMode || ['connectedPath', 'connected'].includes(lesson.settings.gamakaMode) ? 'selected' : ''}>Connected slides · draft experiment</option><option value="contextual" ${lesson.settings.gamakaMode === 'contextual' ? 'selected' : ''}>Contextual gamaka proposals · limited examples</option></select><small>${state.lesson.profile?'':'Resolve a raga profile before selecting generated pitch movement. '}Original curves are preserved. Connected slides are not universal raga gamakas; contextual examples only apply where their exact note pattern matches.</small></div></details>${issueBlock(lesson.issues)}<details><summary>Original note and files</summary><p class="note-preview">${esc(lesson.originalText)}</p><div class="source-files">${state.files.map(f => `<div class="source-file"><span>${esc(f.originalName)}<br><small>${bytes(f.bytes)}${f.originalNames?.length > 1 ? ` · ${f.originalNames.length} source names` : ''}</small></span><button class="text-button" data-source="${esc(f.id)}">${f.playbackSupported===false?'Save original':'Open / save'}</button></div>`).join('')}</div>${lesson.preparationHistoryCount ? `<p>${lesson.preparationHistoryCount} earlier preparation snapshot(s) retained in the backup.</p><button class="text-button" id="view-history">Earlier preparations</button>` : ''}${lesson.originalNative ? '<p>Original native versions, settings and metadata are retained in your backup. Some native features are not reproduced by the web controls.</p>' : ''}<button class="text-button" id="prepare-existing">Prepare all activities from my sources</button></details><details><summary>Your recordings</summary><p>Record your practice after listening. Each capture is limited to 16 MiB and 1,200 completed chunks (about 20 minutes at one-second slices); sources and saved takes share the 32 MiB library limit. When the library is full, save new captures separately through Backup. Keep independent library backups. Microphone access starts only when you tap Record. Switching away ends capture; completed chunks can be recovered after interruption.</p>${state.pending.filter(c=>c.lessonID===lesson.id&&c.id!==state.recording?.id).map(c=>`<div class="source-file"><span>Interrupted capture · ${bytes(c.bytes)}<br><small>${esc(c.createdAt)}</small></span>${c.bytes?`<button class="text-button" data-capture="${esc(c.id)}">Recover completed chunks</button>`:`<button class="text-button" data-empty-capture="${esc(c.id)}">Clear empty capture</button>`}</div>`).join('')}<button class="text-button ${state.recording ? 'recording' : ''}" id="record-take">${state.recording ? 'Stop and save recording' : 'Record a take'}</button><div id="take-list" class="source-files">${state.files.filter(f => f.type.startsWith('audio/')&&f.playbackSupported!==false).map(f => `<div class="source-file"><span>${esc(f.originalName)}</span><button class="text-button" data-source="${esc(f.id)}">Listen / open</button></div>`).join('')}</div></details></section><p class="backup-note">${state.offlineReady ? 'Offline download checked.' : 'Download the app once before relying on offline use.'} Keep an independent backup in Files.</p></main><footer class="transport"><div class="transport-inner">${button('▶ Listen', 'listen', false, `class-extra="listen" ${phrase ? '' : 'disabled'}`)}<button class="button secondary" id="next-activity">${index === 3 ? 'Finish journey ✓' : `Next: ${LABELS[ACTIVITIES[index + 1]]} →`}</button></div><div class="transport-inner" style="display:block"><div class="progress"><div class="progress-fill" id="progress-fill"></div></div><div class="transport-caption"><span id="playback-label">${phrase?.freeTime ? 'Draft timing, not a measured alapana performance' : `${Math.round(effectiveBPM(phrase)*lesson.settings.speed)} BPM playback${lesson.settings.speed!==1?` (source ${Math.round(effectiveBPM(phrase))} × ${esc(lesson.settings.speed)})`:''} · ${esc(lesson.settings.count)} pulses per cycle`}</span><span id="beat-label"></span><span id="elapsed"></span></div></div></footer>`;
+}
+function backupView() {
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Keep an independent copy</div><h1>Back up your library</h1><p class="lead">A backup contains every web lesson, original file, saved recording and retained preparation snapshot in this browser. Finish or recover interrupted captures first.</p></section><section class="card"><h2>Save to Files</h2>${state.pending.length?`<div class="spacer"><h3>Unfinished captures</h3><p>Recover inside the song, or save the completed portion separately. If library limits prevent recovery, verify this separate file in Files before clearing its spool. The last unfinished portion may be missing.</p>${state.pending.map(c=>`<div class="source-file"><span>${esc(c.filename)} · ${bytes(c.bytes)}</span>${c.bytes?`<button class="text-button" data-export-capture="${esc(c.id)}">Prepare separate file</button>${state.captureDownloads.has(c.id)?`<button class="text-button" data-save-capture="${esc(c.id)}">Save capture to Files</button><a class="text-button" href="${esc(state.captureDownloads.get(c.id).url)}" download="${esc(state.captureDownloads.get(c.id).file.name)}" data-download-capture="${esc(c.id)}">Download file</a>`:''}${state.captureExports.has(c.id)?`<button class="text-button" data-clear-exported-capture="${esc(c.id)}">I saved it — clear spool</button>`:''}`:`<button class="text-button" data-empty-capture="${esc(c.id)}">Clear empty capture</button>`}</div>`).join('')}</div>`:''}<p class="quiet small-spacer">Keep the backup outside this app. Clearing browser data or changing the app’s web address can make this library inaccessible.</p><div class="button-row">${button(state.backup ? 'Create a fresh backup' : 'Create backup', 'export-backup')}${state.backup ? button('Save backup', 'save-backup', true)+`<a class="button secondary" id="download-backup" href="${esc(state.backupURL)}" download="Raga-practice-backup.json">Download backup</a>` : ''}</div>${state.backup ? `<p class="quiet small-spacer">Integrity checked · ${bytes(state.backup.size)} · ready to save. Confirm the file appears in Files.</p>` : ''}<details ${state.importPlan ? 'open' : ''}><summary>Import or restore a library</summary><p>A verified import adds a separate copy; it does not erase your existing library. Native backups preserve original metadata and report features that are not mapped into the web controls.</p>${filesInput('backup-file', 'Choose a web or native backup', '.json,.nhbackup')}<div id="backup-preview">${backupPlanView()}</div></details><p class="backup-note">Native backups cover only the native app’s selected library. Keep your Notes originals and other native recovery/history material separately.</p></section></main>`;
+}
+function backupPlanView() {
+  const plan = state.importPlan; if (!plan) return '';
+  const summary = plan.value.summary;
+  return `<div class="spacer"><h3>${plan.kind === 'native' ? `${summary.lessonCount} lesson(s), ${summary.nativeMediaCount} original file(s)` : plan.kind === 'privateExample' ? esc(plan.value.title) : 'Web library backup'}</h3><p class="quiet small-spacer">${plan.kind === 'native' ? 'Native header, metadata and all media checksums verified. Field mapping is a draft; original metadata is preserved.' : plan.kind === 'privateExample' ? 'Private local example: referenced PDFs must be added separately unless restored from a native backup.' : 'Checksums and references will be verified before any library changes.'}</p>${issueBlock(plan.value.issues)}<div class="button-row">${button('Import as a separate library copy', 'confirm-restore')}</div></div>`;
+}
+function offlineView() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">No Apple signing renewal</div><h1>Make room for offline practice.</h1><p class="lead">Connect once to download the app, then keep it on your Home Screen.</p></section><section class="card"><h2>${state.offlineReady ? 'Offline files are ready' : 'Download the complete app'}</h2><p class="quiet small-spacer">This includes the app, raga outlines, clarinet samples, PDF reader and local English/transliterated-text recognition. Your private library is saved separately on this device.</p><div class="button-row">${button(state.offlineReady ? 'Verify offline files' : 'Download for offline', 'download-offline')}${button('Request persistent storage', 'persist-storage', true)}</div><p class="quiet small-spacer" id="offline-progress" role="status"></p><div class="install-instructions"><details ${standalone ? '' : 'open'}><summary>${standalone ? 'Installed on your Home Screen' : 'Add to your iPhone Home Screen'}</summary><ol><li>Open the app’s HTTPS address in Safari.</li><li>Use Safari’s Share menu, then <strong>Add to Home Screen</strong> (open as a web app if offered).</li><li>Open the Home Screen icon while connected and finish <strong>Download for offline</strong> there too. Safari and the Home Screen app can have separate libraries.</li><li>Import your sources or restore your backup in that Home Screen app.</li></ol></details></div><p class="backup-note">A first download and a stable web address are required. This version supports 16 MiB per source file, 32 MiB total source media and 64 MiB encoded backups; maximum-size mobile operation remains unqualified. Browser/device storage can still be cleared; persistent storage is a request, not a guarantee. Keep a backup in Files.</p><p class="version-note">${state.offlineVersion ? `Offline package ${esc(state.offlineVersion)}` : 'Offline package not yet verified'}</p></section></main>`;
+}
+function render() {
+  if(state.lastRenderedView===state.view&&state.draft&&((state.view==='import'&&document.querySelector('#note-text'))||(state.view==='preview'&&document.querySelector('#review-text'))))captureDraft();
+  const sameView=state.lastRenderedView===state.view, expanded=sameView?[...root.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent):[],focusID=sameView?document.activeElement?.id:null;
+  state.lastRenderedView=state.view;
+  root.innerHTML = header() + ({ library: libraryView, import: importView, preview: previewView, journey: journeyView, backup: backupView, offline: offlineView }[state.view] ?? libraryView)();
+  for(const detail of root.querySelectorAll('details'))if(expanded.includes(detail.querySelector('summary')?.textContent))detail.open=true;
+  bindCommon(); bindView();
+  if(focusID)document.getElementById(focusID)?.focus({preventScroll:true});
+  if (state.view === 'journey') { document.querySelector('#listen')?.classList.add('listen'); updatePlayerState(); }
+}
+function bind(id, callback) { document.getElementById(id)?.addEventListener('click', callback); }
+async function readPendingCaptures(){try{const captures=await pendingCaptures();state.captureError=null;return captures;}catch(error){state.captureError=error.message;toast('Capture recovery storage is unavailable. Saved songs can still open; a complete backup cannot be verified.',true);return [];}}
+function stopForNavigation() {
+  player.stop();
+  if (state.recording) throw new Error('Stop and save your recording before changing screens.');
+  if(['import','preview'].includes(state.view)&&state.draft){captureDraft();if(state.draft.originalText.trim()||state.draft.files.length){state.retainedDraft={...state.draft};}}
+}
+async function library() {
+  stopForNavigation();
+  if(['import','preview'].includes(state.view)&&state.draft){captureDraft();if(state.draft.originalText.trim()||state.draft.files.length){state.retainedDraft={...state.draft};toast('Your unfinished draft is retained in this open app. Resume it and save before closing or refreshing.');}}
+  state.view = 'library'; state.lessons = await state.store.listLessons(); state.pending=await readPendingCaptures(); render();
+}
+function normalizeLessonView(lesson){
+  lesson.settings=normalizedSettings({...DEFAULT_SETTINGS,...lesson.settings,gamakaMode:lesson.profile?(lesson.settings?.gamakaMode??'connectedPath'):'plain'});
+  lesson.selections??={};lesson.currentActivity||='varisai';return lesson;
+}
+async function openLesson(id) {
+  stopForNavigation(); state.lesson = await state.store.getLesson(id);
+  if (!state.lesson) throw new Error('This lesson is no longer available; restore your backup.');
+  state.lesson=normalizeLessonView(state.lesson);
+  state.files = await state.store.getFiles(id); state.pending=await readPendingCaptures(); state.view = 'journey'; render(); window.scrollTo(0, 0);
+}
+function startImport(existing = false) {
+  stopForNavigation(); if(state.retainedDraft&&(state.retainedDraft.existing!==existing||(existing&&state.retainedDraft.lessonID!==state.lesson.id))){toast('Finish your retained source draft first. Open Your songs and choose Resume draft.',true);return;} state.draft = state.retainedDraft&&state.retainedDraft.existing===existing&&(!existing||state.retainedDraft.lessonID===state.lesson.id) ? state.retainedDraft : { title: existing ? state.lesson.title : '', originalText: existing ? state.lesson.originalText : '', ragaName: '',reviewText:existing?state.lesson.sourceText??null:null,reviewExtraction:existing?state.lesson.extraction??null:null, files: [], existing, lessonID:existing?state.lesson.id:null,useOCR: true };
+  state.preview = null; state.view = 'import'; render(); window.scrollTo(0, 0);
+}
+function captureDraft() {
+  if(state.view==='preview'){state.draft.reviewText=document.querySelector('#review-text')?.value??state.preview.sourceText;state.draft.reviewExtraction=state.preview.extraction;return;}
+  if (state.view !== 'import') return;
+  state.draft.title = document.querySelector('#song-title').value.trim(); const text=document.querySelector('#note-text').value;if(text!==state.draft.originalText){state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;}state.draft.originalText=text;
+  state.draft.ragaName = document.querySelector('#raga-name').value.trim(); const useOCR=document.querySelector('#use-ocr').checked;if(useOCR!==state.draft.useOCR){state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;}state.draft.useOCR=useOCR;
+}
+async function prepareSources(overrideText = null, signal = null) {
+  const checkCancelled=()=>{if(signal?.aborted)throw new DOMException('Preparation cancelled.','AbortError');};
+  checkCancelled();
+  captureDraft(); if (!state.draft.title) throw new Error('Enter a song title first.');
+  const savedFiles = state.draft.existing ? state.files : [];
+  const grouped=new Map();
+  for(const input of [...savedFiles,...state.draft.files]){
+    const blob=input instanceof Blob?input:input.blob,name=input.name??input.originalName,digest=await sha256(blob);
+    checkCancelled();
+    if(input.sha256&&input.sha256!==digest)throw new Error('Stored source failed its integrity check: '+name+'. Restore a verified backup before re-preparing; the original record was not overwritten.');
+    const takes=state.draft.existing?(state.lesson.takes??[]):[];
+    const personalTake=input.role==='personalTake'||takes.some(t=>t.sha256===digest&&(t.role==='personalTake'||t.captureID));
+    const aliases=input.originalNames??[name],current=grouped.get(digest);
+    if(current)current.originalNames=[...new Set([...current.originalNames,...aliases])];
+    else grouped.set(digest,{blob,originalName:name,originalNames:[...aliases],type:blob.type,role:personalTake?'personalTake':input.role??null,sha256:digest,...(input.id?{id:input.id}:{})});
+  }
+  const sources=[],duplicateNotes=[],attachmentIssues=[],unsupportedActivities=[];
+  for(const source of grouped.values()){
+    if(source.role==='personalTake'||/^audio\//i.test(source.type))continue;
+    let identical=false;
+    if(state.draft.originalText&&/\.(?:txt|text|md)$/i.test(source.originalName)){
+      try{identical=decodeSourceText(await source.blob.arrayBuffer())===state.draft.originalText;}catch{}
+    }
+    if(identical)duplicateNotes.push(source.originalName);else if(/\.(?:pdf|png|jpe?g|webp|heic|gif|avif|txt|text|md)$/i.test(source.originalName))sources.push(source);else if(!/\.(?:wav|caf|m4a|mp3|aac|ogg|webm|mp4)$/i.test(source.originalName)){attachmentIssues.push(source.originalName+': original retained; this attachment format is not read as notation.');if(!['preservedNativeMetadata','nativeMetadata','sourceEditorialManifest','preservedSourceExample'].includes(source.role))unsupportedActivities.push('alapana','kalpanaSwara');}
+  }
+  if (!state.draft.originalText.trim() && !sources.length) throw new Error('Paste a note or add a source file first.');
+  if (state.draft.ragaName && !findProfile(state.draft.ragaName, state.catalog)) throw new Error('This raga name is not in the nominal catalog. Leave it blank and declare explicit ascending/descending paths in your source instead.');
+  let extraction = state.preview?.extraction;
+  const reusedReading=overrideText===null&&state.draft.existing&&state.draft.reviewText!=null;
+  if(reusedReading)extraction=state.draft.reviewExtraction??state.lesson.extraction??{text:'',pages:[],files:[],issues:[]};
+  else if (overrideText === null) {
+    if (sources.length) extraction = await extractSources(sources, { ocr: state.draft.useOCR ? recognizeLocal : undefined, signal });
+    else extraction = { text: '', pages: [], files: [], issues: [] };
+  }
+  checkCancelled();
+  const text = overrideText ?? state.draft.reviewText ?? [state.draft.originalText, extraction.text].filter(Boolean).join('\n\n');
+  const unresolvedActivities = [...new Set([...unsupportedActivities,...extraction.files.flatMap(f=>f.unresolvedActivities??[]),...extraction.files.filter(f => f.status !== 'extracted').flatMap(()=>['alapana','kalpanaSwara'])])];
+  const savedProfile=state.draft.existing&&!state.draft.ragaName&&!profileDeclarations(text).hasDeclarations&&state.lesson.profile?.ascending?.length&&state.lesson.profile?.descending?.length?state.lesson.profile:null;
+  const result = prepareLesson({ title: state.draft.title, sourceText: text, ragaName: state.draft.ragaName,...(savedProfile?{profile:savedProfile}:{}), settings: state.draft.existing ? state.lesson.settings : DEFAULT_SETTINGS, unresolvedActivities }, state.catalog);
+  checkCancelled();
+  state.preview = { ...result, sourceText: text, extraction, issues: [...(reusedReading?['Saved reviewed text and its recorded extraction were reused. Original files were not re-read; uncheck the saved-reading option to read them again.']:[]),...(savedProfile?['Saved raga paths were reused because no plain-text raga/path declaration was recognized in the sources. The new preparation remains a draft.']:[]),...(duplicateNotes.length?['Text files identical to the pasted note were retained without repeating their notation: '+duplicateNotes.join(', ')]:[]),...attachmentIssues,...extraction.issues, ...result.issues] };
+  state.view = 'preview'; render(); window.scrollTo(0, 0);
+}
+async function savePrepared() {
+  captureDraft();if(state.draft.reviewText!==state.preview.sourceText){await prepareSources(state.draft.reviewText);toast('Reading updated. Review the new choices and notices, then save this preview.');return;}
+  const result = state.preview, draft = state.draft;
+  const versionID=crypto.randomUUID(),settings={ ...result.settings, gamakaMode: draft.existing ? state.lesson.settings.gamakaMode ?? 'connectedPath' : 'connectedPath' };
+  const variantStates={...(draft.existing?state.lesson.variantStates??{}:{})};
+  if(draft.existing&&state.lesson.activeVariantID)variantStates[state.lesson.activeVariantID]={settings:state.lesson.settings,selections:state.lesson.selections,currentActivity:state.lesson.currentActivity};
+  const variant={id:versionID,name:'Web preparation · '+new Date().toLocaleString(),profile:result.profile??null,phrases:result.phrases,kind:'web',source:'New unconfirmed preparation; earlier versions are retained.'};
+  const lesson = { ...(draft.existing ? state.lesson : {}), id: draft.existing ? state.lesson.id : crypto.randomUUID(), title: draft.title, originalText: draft.originalText, sourceText: result.sourceText, profile: result.profile ?? null, phrases: result.phrases, settings, issues: result.issues, extraction: result.extraction, selections: {}, variants:draft.existing?state.lesson.variants??[]:[],activeWebVersion:{id:versionID,name:variant.name},activeVariantID:versionID,variantStates,draft:false,currentActivity: draft.existing ? state.lesson.currentActivity : 'varisai', createdAt: draft.existing ? state.lesson.createdAt : new Date().toISOString(), updatedAt: new Date().toISOString() };
+  let id = lesson.id;
+  const saved=await state.store.saveLessonWithFiles(jsonClone(lesson),draft.files);id=saved.lesson.id;
+  state.lessons=[saved.lesson,...(state.lessons??[]).filter(l=>l.id!==id)];state.view='library';state.retainedDraft=null;state.draft=null;await state.store.requestPersistence().catch(()=>false); await openLesson(id); toast('Your sources and prepared journey are saved on this device.');
+}
+async function saveLessonFields(changes) {
+  state.lesson = normalizeLessonView(await state.store.saveLesson({ ...state.lesson, ...changes, updatedAt: new Date().toISOString() }));
+}
+async function chooseActivity(activity) {
+  stopForNavigation(); await saveLessonFields({ currentActivity: activity }); render(); window.scrollTo(0, 0);
+}
+async function listen() {
+  if(state.recording){toast('Stop and save your recording before listening.');return;}
+  if (player.state === 'playing') { player.stop(); return; }
+  const phrase = selectedPhrase(); if (!phrase) return;
+  const button = document.querySelector('#listen'); button.textContent = 'Loading clarinet…'; button.disabled = true;
+  try {
+    const settings = { ...state.lesson.settings, bpm: state.lesson.settings.tempoOverride ? state.lesson.settings.bpm : phrase.bpm ?? state.lesson.settings.bpm };
+    let reference = phrase;
+    if (settings.gamakaMode && settings.gamakaMode !== 'plain' && state.lesson.profile) {
+      const proposal = proposeContours(phrase, phrase.profile ?? state.lesson.profile, settings.gamakaMode, settings);
+      reference = proposal.phrase;
+      if (proposal.issues?.length) toast(proposal.issues.join(' '));
+      const motion=document.querySelector('#motion-status');if(motion)motion.textContent=proposal.appliedRuleIDs.length?`Draft movement · ${proposal.appliedRuleIDs.length} applied proposals${phrase.events.some(e=>e.contour?.length)?' · source curves retained':''}`:phrase.events.some(e=>e.contour?.length||e.expressions?.length||e.nativeExpressions?.length)?movementLabel(phrase):'No proposal matched · plain reference';
+    }
+    await player.play(reference, settings);
+  } catch (error) { player.stop(); toast(error.message, true); }
+  finally { if (button.isConnected) { button.disabled = false; updatePlayerState(); } }
+}
+function updatePlayerState() {
+  const button = document.querySelector('#listen');
+  if(button?.disabled&&player.state!=='playing')return;
+  if (button) button.textContent = player.state === 'playing' ? '■ Stop' : '▶ Listen';
+  if (player.state !== 'playing') {
+    document.querySelectorAll('.note.is-current').forEach(n => n.classList.remove('is-current'));
+    const progress = document.querySelector('#progress-fill'); if (progress) progress.style.width = '0%';
+    const elapsed = document.querySelector('#elapsed'); if (elapsed) elapsed.textContent = '';
+  }
+}
+function showSettings() {
+  if(state.recording){toast('Stop and save your recording before changing practice settings.');return;}
+  player.stop(); const settings = state.lesson.settings, displayBPM=effectiveBPM(selectedPhrase()), dialog = document.querySelector('#settings-dialog');
+  dialog.innerHTML = `<form id="settings-form"><div class="dialog-top"><h2 id="settings-title">Your practice settings</h2><button class="text-button" type="button" id="close-settings">Done</button></div><div class="field-grid"><div class="field"><label for="tonic-hz">Sa / tonic (Hz)</label><input id="tonic-hz" type="number" min="40" max="1000" step="0.01" value="${esc(settings.tonicHz)}" required><small>C♯4 = 277.18 Hz</small></div><div class="field"><label for="tempo-bpm">Tempo (BPM)</label><input id="tempo-bpm" type="number" min="20" max="400" step="0.1" value="${esc(displayBPM)}" required><small>Uncheck “Use source tempos” to set your own tempo.</small></div></div><div class="field-grid"><div class="field"><label for="tala-count">Pulses per cycle</label><input id="tala-count" type="number" min="1" max="128" step="1" value="${esc(settings.count)}" required><small>Your Rupakam preference: 6</small></div><div class="field"><label for="practice-speed">Speed</label><select id="practice-speed">${[...new Set([0.5, 0.75, 1, 1.5, 2, settings.speed ?? 1])].sort((a,b)=>a-b).map(n => `<option value="${n}" ${settings.speed === n || n === 1 && !settings.speed ? 'selected' : ''}>${n}×</option>`).join('')}</select></div></div><div class="field"><label><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="source-tempo" ${settings.tempoOverride?'':'checked'}>Use source tempos when available</label></div><div class="field"><label><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="range-check" ${settings.range ? 'checked' : ''}>Keep generated varisais within G♯3–G♯5</label><small>This is your preferred range, not a measured comfortable range. Imported source registers are never folded.</small></div><div class="button-row">${button('Save settings', 'save-settings', false, 'type="submit"')}</div><p class="quiet small-spacer">Timing and pitch movement remain drafts. Alapana playback uses provisional source durations, not a guru’s measured performance.</p></form>`;
+  dialog.showModal(); bind('close-settings', () => dialog.close());
+  const sourceTempo=dialog.querySelector('#source-tempo'),tempoInput=dialog.querySelector('#tempo-bpm');tempoInput.disabled=sourceTempo.checked;sourceTempo.addEventListener('change',()=>{tempoInput.disabled=sourceTempo.checked;});
+  dialog.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      const sourceTempo=dialog.querySelector('#source-tempo').checked;
+      const settings = normalizedSettings({ ...state.lesson.settings, tonicHz: Number(dialog.querySelector('#tonic-hz').value), bpm: sourceTempo?state.lesson.settings.bpm:Number(dialog.querySelector('#tempo-bpm').value), count: Number(dialog.querySelector('#tala-count').value), speed: Number(dialog.querySelector('#practice-speed').value), range: dialog.querySelector('#range-check').checked ? [207.65, 830.61] : null, tempoOverride: !sourceTempo });
+      await saveLessonFields({ settings }); dialog.close(); render(); toast('Practice settings saved. Reprepare to rebuild range-checked varisais.');
+    } catch (error) { toast(error.message, true); }
+  });
+}
+async function showHistory(){
+  const records=await state.store.getPreparationHistory(state.lesson.id),dialog=document.querySelector('#settings-dialog');
+  dialog.innerHTML=`<div class="dialog-top"><h2 id="settings-title">Earlier preparations</h2><button class="text-button" id="close-history">Done</button></div><p class="quiet small-spacer">Restore a snapshot as a new selectable version. The current version and source files remain retained.</p>${records.map((record,i)=>{const s=record.snapshot??record;return `<div class="source-file spacer"><span>${esc(record.savedAt??s.savedAt??'Earlier snapshot')}<br><small>${s.phrases?.length??0} phrases · ${esc(s.profile?.name??'No raga')}</small></span><button class="text-button" data-history="${i}">Restore as new version</button></div>`;}).join('')}`;
+  dialog.showModal();bind('close-history',()=>dialog.close());
+  dialog.querySelectorAll('[data-history]').forEach(b=>b.addEventListener('click',async()=>{
+    try{const s=records[Number(b.dataset.history)].snapshot??records[Number(b.dataset.history)],id=crypto.randomUUID();
+      const variant={id,name:'Restored preparation · '+new Date().toLocaleString(),profile:s.profile??null,phrases:s.phrases??[],kind:'web',source:'Retained preparation snapshot; interpretation remains a draft.'};
+      const variantStates={...(state.lesson.variantStates??{})};if(state.lesson.activeVariantID)variantStates[state.lesson.activeVariantID]={settings:state.lesson.settings,selections:state.lesson.selections,currentActivity:state.lesson.currentActivity};await saveLessonFields({originalText:s.originalText??state.lesson.originalText,sourceText:s.sourceText??s.originalText??state.lesson.sourceText,issues:s.issues??[],extraction:s.extraction??null,profile:variant.profile,phrases:variant.phrases,settings:s.settings??state.lesson.settings,selections:s.selections??{},currentActivity:s.currentActivity??state.lesson.currentActivity,variantStates,activeWebVersion:{id,name:variant.name},activeVariantID:id});dialog.close();render();toast('Earlier preparation restored as a new version.');
+    }catch(error){toast(error.message,true);}
+  }));
+}
+async function recordTake() {
+  if(state.recording){state.recording.stop();return;}
+  const capturePending=await readPendingCaptures();if(state.captureError)throw new Error('Capture storage is unavailable. Import a recording from Files instead.');if(capturePending.length)throw new Error('Recover or separately export your interrupted capture before starting another take.');
+  player.stop();
+  const lessonID=state.lesson.id,phraseID=selectedPhrase()?.id??null;
+  state.recording=await beginCapture({role:'personalTake',lessonID,phraseID,activity:state.lesson.currentActivity,settings:jsonClone(state.lesson.settings)},{
+    onReady:async(id,interrupted)=>{try{await recoverRecording(id,interrupted);}catch(error){toast(error.message,true);}finally{state.recording=null;state.pending=await readPendingCaptures();render();}},
+    onError:async error=>{toast(error.message,true);state.recording=null;state.pending=await readPendingCaptures();render();}
+  });
+  render();toast('Recording. Completed chunks are saved locally; tap Stop and save recording when finished.');
+}
+async function recoverRecording(id,interrupted=true){
+  const {file,metadata}=await captureFile(id),lesson=await state.store.getLesson(metadata.lessonID);
+  if(!lesson)throw new Error('The source lesson is unavailable. Keep this capture until its library is restored.');
+  const expected=await sha256(file);
+  const saved=await state.store.saveLessonWithFiles({...lesson,takes:[...(lesson.takes??[]).filter(t=>t.captureID!==id),{role:'personalTake',sha256:expected,captureID:id,name:file.name,phraseID:metadata.phraseID,activity:metadata.activity,settings:metadata.settings,createdAt:metadata.createdAt,interrupted}]},[file]);
+  const checked=saved.files.find(f=>f.sha256===expected),stored=checked?await state.store.getBlob(checked.id):null;if(!checked||checked.sha256!==expected||!stored||await sha256(stored)!==expected)throw new Error('Capture save could not be verified. Its completed chunks remain retained.');
+  await forgetSavedCapture(id);
+  if(state.lesson?.id===lesson.id){state.lesson=normalizeLessonView(saved.lesson);state.files=await state.store.getFiles(lesson.id);}
+  state.pending=await readPendingCaptures();toast(interrupted?'Completed capture chunks recovered; the final part may be missing.':'Recording saved. Include it in your next backup.');
+}
+function saveFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file], title: 'Raga practice backup' });
+  const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = name; link.rel = 'noopener'; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function openSourceFile(file) {
+  // Never open arbitrary imported HTML/SVG in this app's origin.
+  const extension = file.originalName.toLowerCase().split('.').at(-1);
+  const safeTypes = { pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',avif:'image/avif',wav:'audio/wav',m4a:'audio/mp4',mp3:'audio/mpeg',aac:'audio/aac',ogg:'audio/ogg',webm:'audio/webm',mp4:'video/mp4' };
+  if (!safeTypes[extension]) {
+    saveFile(new Blob([file.blob],{type:'application/octet-stream'}),file.originalName)?.catch(error=>{if(error.name!=='AbortError')toast(error.message,true);});
+    return;
+  }
+  const url=URL.createObjectURL(new Blob([file.blob],{type:safeTypes[extension]}));state.audioURLs.push(url);window.open(url,'_blank','noopener');
+}
+async function previewBackup(file) {
+  state.importPlan=null;
+  if (file.size > STORAGE_LIMITS.backupBytes) throw new Error('Choose a backup of at most 64 MiB for this web version. Larger native libraries need a separate migration plan.');
+  const prefix = new TextDecoder().decode(await file.slice(0, 10).arrayBuffer());
+  if (prefix.startsWith('NHBACKUP')) state.importPlan = { kind: 'native', value: await previewNativeBackup(file) };
+  else {
+    let value;try{value=JSON.parse(await file.text());}catch{throw new Error('This file is not readable as a library backup. Choose a web JSON or native .nhbackup backup.');}
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Choose a supported library backup. Add ordinary note text through Add a song.');
+    if (value.format === 'NeutralHypothesisPrivateWebLesson') {
+      state.importPlan = { kind: 'privateExample', value };
+    } else if (value.format === 'NeutralHypothesisOfflineWebBackup') state.importPlan = { kind: 'web', value };
+    else throw new Error('This file is not a supported web or native backup. Add ordinary note/PDF files from Add a song.');
+  }
+  render();
+}
+async function confirmRestore() {
+    const plan = state.importPlan;
+    if (plan.kind === 'native') await state.store.importPreview(plan.value);
+    else if (plan.kind === 'web') await state.store.importBackup(plan.value);
+    else {
+      const value = plan.value;
+      const lesson = { id: crypto.randomUUID(), title: value.title, originalText: value.sourceText, sourceText: value.sourceText, settings: value.settings, profile: value.profile, phrases: value.phrases, selections: {}, issues: ['Private source example. Referenced PDFs are not included in this JSON; import them separately.'], createdAt: new Date().toISOString() };
+      await state.store.importLibrary({ lessons: [jsonClone(lesson)], files: [] });
+    }
+    state.importPlan = null; await library(); toast('Imported library saved. Your earlier web lessons were not erased.');
+}
+async function ensureRegistration() {
+  if(!isSecureContext||!navigator.serviceWorker)throw new Error('Offline installation needs HTTPS (or localhost for Mac testing). A plain Wi-Fi HTTP address cannot install the offline app on iPhone.');
+  const response=await fetch(new URL('../asset-manifest.json',import.meta.url),{cache:'no-store'});if(!response.ok)throw new Error('The offline package manifest is unavailable.');
+  const manifest=await response.json();if(!/^[a-f0-9]{16}$/.test(manifest.version))throw new Error('Invalid offline package version.');
+  const url=new URL('../sw.js',import.meta.url);url.searchParams.set('v',manifest.version);
+  const scope=new URL('../',import.meta.url),existing=await navigator.serviceWorker.getRegistration(scope);
+  const matching=existing&&[existing.installing,existing.waiting,existing.active].some(w=>w&&new URL(w.scriptURL).searchParams.get('v')===manifest.version);
+  const registration=matching?existing:await navigator.serviceWorker.register(url,{scope:scope.pathname,updateViaCache:'none'});
+  const worker=[registration.installing,registration.waiting,registration.active].find(w=>w&&new URL(w.scriptURL).searchParams.get('v')===manifest.version);
+  if(!worker)throw new Error('Offline update could not start. Stay connected and retry.');
+  if(!['installed','activated'].includes(worker.state))await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(new Error('Offline download did not finish. Stay connected and retry; your library is unchanged.')),180000);
+    const check=()=>{if(['installed','activated'].includes(worker.state)){clearTimeout(timeout);worker.removeEventListener('statechange',check);resolve();}else if(worker.state==='redundant'){clearTimeout(timeout);worker.removeEventListener('statechange',check);reject(new Error('Offline download failed. Stay connected and retry.'));}};worker.addEventListener('statechange',check);check();
+  });
+  return {registration,manifest};
+}
+async function cachedPackageVerified(version){
+  try{const cache=await caches.open(cacheName(version)),marker=await cache.match(new URL('../offline-ready',import.meta.url)),response=await cache.match(new URL('../asset-manifest.json',import.meta.url));if(!marker||await marker.text()!==version||!response)return false;const m=await response.json();if(m.version!==version||!Array.isArray(m.assets)||!m.assets.length||m.assets.length>1000)return false;
+    const canonical=JSON.stringify(m.assets.map(a=>({bytes:a.bytes,sha256:a.sha256,url:a.url})));if((await sha256(canonical)).slice(0,16)!==version)return false;
+    for(const a of m.assets){if(typeof a.url!=='string'||a.url.startsWith('/')||a.url.includes('..')||a.url.includes(':'))return false;const r=await cache.match(new URL('../'+a.url,import.meta.url));if(!r)return false;const data=await r.arrayBuffer();if(data.byteLength!==a.bytes||await sha256(data)!==a.sha256)return false;}return true;
+  }catch{return false;}
+}
+async function verifyOffline(){
+  state.offlineReady=false;
+  const {registration,manifest}=await ensureRegistration(),cache=await caches.open(cacheName(manifest.version));
+  if(!manifest.assets?.length||manifest.assets.length>1000)throw new Error('Invalid offline package.');
+  state.offlineReady=false;
+  let checked=0;
+  for(const asset of manifest.assets){const url=new URL(`../${asset.url}`,import.meta.url);let saved=await cache.match(url);
+    if(!saved||await sha256(await saved.clone().arrayBuffer())!==asset.sha256){
+      try{const fresh=await fetch(url,{cache:'no-store'});if(fresh.ok&&await sha256(await fresh.clone().arrayBuffer())===asset.sha256){await cache.put(url,fresh.clone());saved=fresh;}else throw new Error('Integrity mismatch');}
+      catch{await cache.delete(new URL('../offline-ready',import.meta.url));throw new Error('An offline file failed verification. Reconnect and download a fresh package.');}
+    }
+    checked++;const label=document.querySelector('#offline-progress');if(label)label.textContent=`Checked ${checked} of ${manifest.assets.length} offline files…`;
+  }
+  await cache.put(new URL('../asset-manifest.json',import.meta.url),new Response(JSON.stringify(manifest),{headers:{'content-type':'application/json'}}));
+  await cache.put(new URL('../offline-ready',import.meta.url),new Response(manifest.version));
+  if(!registration.active)await navigator.serviceWorker.ready;
+  const activeVersion=registration.active?new URL(registration.active.scriptURL).searchParams.get('v'):null;
+  state.offlineVersion=activeVersion;state.offlineReady=Boolean(activeVersion)&&await cachedPackageVerified(activeVersion);state.pendingVersion=activeVersion!==manifest.version?manifest.version:null;
+  if(!state.offlineReady){render();throw new Error(state.pendingVersion?'The new package is downloaded, but the active offline package did not verify. Close all app tabs and reopen before relying on offline use.':'The active offline package did not verify. Stay connected and retry.');}
+  await state.store.requestPersistence();render();toast(state.pendingVersion?'Updated files verified. Save a backup, close all app tabs, then reopen to activate the update.':'The full offline package is downloaded and integrity checked. Keep a backup of your library in Files.');
+}
+async function sampleJourney() {
+  const sourceText = "Raga: Mohanam\nBPM: 60\nTala: Rupakam\nSong:\nS G3 P G3 R2 S ; S:2\nAlapana:\nS:2 R2 G3:3 P:2 G3:2 R2 S\nKalpana swaram:\nS R2 G3 P D2 S' ; S' D2 P G3 R2 S";
+  const result = prepareLesson({ title: 'Mohanam · sample journey', sourceText }, state.catalog);
+  const lesson = { id: crypto.randomUUID(), title: 'Mohanam · sample journey', originalText: sourceText, sourceText, phrases: result.phrases, profile: result.profile, settings: { ...result.settings, gamakaMode: 'connectedPath' }, selections: {}, issues: ['Illustrative notation for trying the interface, not a song or guru transcription.', ...result.issues], currentActivity: 'varisai', createdAt: new Date().toISOString() };
+  state.lesson = await state.store.saveLesson(jsonClone(lesson)); await openLesson(state.lesson.id);
+}
+function bindCommon() {
+  bind('home', () => action(library)); bind('backup-nav', () => action(async () => { stopForNavigation(); if(state.backupURL)URL.revokeObjectURL(state.backupURL);state.backupURL=null;state.backup=null;state.importPlan=null;state.pending=await readPendingCaptures();state.view = 'backup'; render(); }));
+  bind('offline-nav', () => action(async () => { stopForNavigation(); state.view = 'offline'; render(); }));
+  bind('back-library', () => action(library)); bind('download-offline', () => action(verifyOffline)); bind('offline-check', () => action(verifyOffline));
+}
+function bindView() {
+  if (state.view === 'library') {
+    bind('resume-draft',()=>action(async()=>{const draft=state.retainedDraft;if(draft.existing&&state.lesson?.id!==draft.lessonID)await openLesson(draft.lessonID);state.draft=draft;state.view='import';render();}));
+    bind('discard-draft',()=>{if(confirm('Discard only this unsaved draft? Your saved songs and original files stay unchanged.')){state.retainedDraft=null;state.draft=null;render();}});bind('add-song', () => action(()=>startImport())); bind('try-sample', () => action(sampleJourney));
+    bind('import-library', () => action(async()=>{stopForNavigation();if(state.backupURL)URL.revokeObjectURL(state.backupURL);state.backupURL=null;state.backup=null;state.importPlan=null;state.pending=await readPendingCaptures();state.view='backup';render();document.querySelector('details').open=true;}));
+    root.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => action(() => openLesson(b.dataset.open))));
+  } else if (state.view === 'import') {
+    bind('cancel-import', () => action(library));
+    bind('cancel-preparation',()=>{if(!preparationController||preparationController.signal.aborted)return;preparationController.abort();const button=document.querySelector('#cancel-preparation');if(button)button.disabled=true;const progress=document.querySelector('#prepare-progress');if(progress)progress.textContent='Cancelling preparation…';preparationTermination=stopOCR();preparationTermination.catch(()=>{});});
+    document.querySelector('#reuse-reading')?.addEventListener('change',event=>{captureDraft();if(event.target.checked&&(state.draft.originalText!==state.lesson.originalText||state.draft.files.length)){event.target.checked=false;state.draft.reviewText=null;state.draft.reviewExtraction=null;toast('New sources need a fresh reading. Earlier reviewed versions remain retained.');}else {state.draft.reviewText=event.target.checked?state.lesson.sourceText:null;state.draft.reviewExtraction=event.target.checked?state.lesson.extraction:null;}});
+    document.querySelector('#source-files').addEventListener('change', event => {
+      captureDraft();const selected=[...event.target.files],rejected=selected.filter(f=>f.size>STORAGE_LIMITS.fileBytes),eligible=selected.filter(f=>f.size<=STORAGE_LIMITS.fileBytes),remaining=Math.max(0,20-state.draft.files.length),accepted=eligible.slice(0,remaining);if(accepted.length){state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;state.draft.files.push(...accepted);}if(rejected.length)toast('Files over 16 MiB were not added: '+rejected.map(f=>f.name).join(', ')+'. Your note and other selected files remain in the draft.',true);else if(eligible.length>remaining)toast('At most 20 new attachments can be saved in one batch, including audio. The extra files were not added; save this batch first.',true);
+      document.querySelector('#chosen-files').innerHTML = draftFilesView(); event.target.value = '';
+    });
+    document.querySelector('#chosen-files').addEventListener('click',event=>{const b=event.target.closest('[data-remove-draft-file]');if(!b)return;captureDraft();const i=Number(b.dataset.removeDraftFile);if(Number.isInteger(i)&&i>=0&&i<state.draft.files.length){state.draft.files.splice(i,1);state.draft.reviewText=null;state.draft.reviewExtraction=null;document.querySelector('#chosen-files').innerHTML=draftFilesView();}});
+    document.querySelector('#source-form').addEventListener('submit', event => {
+      event.preventDefault(); document.querySelector('#prepare-progress').textContent = 'Reading your sources locally…';
+      action(startPreparation).finally(() => { const p = document.querySelector('#prepare-progress'); if (p) p.textContent = ''; });
+    });
+  } else if (state.view === 'preview') {
+    const back = () => { captureDraft();state.view = 'import'; render(); };
+    bind('back-to-source', back); bind('back-to-source-2', back);
+    document.querySelector('#review-text').addEventListener('input',()=>{document.querySelector('#save-prepared').textContent='Update preview';});
+    bind('save-prepared', () => action(savePrepared)); bind('reprepare-text', () => action(() => prepareSources(document.querySelector('#review-text').value)));
+  } else if (state.view === 'journey') {
+    bind('practice-settings', showSettings); bind('listen', listen);
+    root.querySelectorAll('[data-activity]').forEach(b => b.addEventListener('click', () => action(() => chooseActivity(b.dataset.activity))));
+    document.querySelector('#phrase-choice')?.addEventListener('change', event => action(async () => { player.stop(); await saveLessonFields({ selections: { ...state.lesson.selections, [state.lesson.currentActivity]: event.target.value } }); render(); }));
+    document.querySelector('#variant-choice')?.addEventListener('change', event => action(async () => {
+      player.stop(); let variant = state.lesson.variants?.find(v => v.id === event.target.value);const history=await state.store.getPreparationHistory(state.lesson.id),snapshot=history.map(h=>h.snapshot??h).reverse().find(s=>s.activeVariantID===event.target.value);
+      if(!variant){if(!snapshot)throw new Error('This web version is already active or its snapshot is unavailable. Use Earlier preparations to choose another saved reading.');variant={id:event.target.value,profile:snapshot.profile,phrases:snapshot.phrases};}
+      const variantStates={...(state.lesson.variantStates??{})};if(state.lesson.activeVariantID)variantStates[state.lesson.activeVariantID]={settings:state.lesson.settings,selections:state.lesson.selections,currentActivity:state.lesson.currentActivity};
+      const saved=variantStates[variant.id];
+      await saveLessonFields({ activeVariantID: variant.id, profile: variant.profile ?? null, phrases: variant.phrases, settings:saved?.settings??snapshot?.settings??state.lesson.settings,selections:saved?.selections??snapshot?.selections??{},currentActivity:saved?.currentActivity??state.lesson.currentActivity,variantStates,...(snapshot?{originalText:snapshot.originalText,sourceText:snapshot.sourceText??snapshot.originalText,issues:snapshot.issues??[],extraction:snapshot.extraction??null}:{}) }); render();
+    }));
+    document.querySelector('#movement-mode')?.addEventListener('change', event => action(async () => { player.stop(); await saveLessonFields({ settings: { ...state.lesson.settings, gamakaMode: event.target.value } }); render(); }));
+    for (const id of ['prepare-existing', 'prepare-existing-empty']) bind(id, () => action(()=>startImport(true)));
+    bind('next-activity', () => action(async () => {
+      stopForNavigation(); const activity = state.lesson.currentActivity, completed = [...new Set([...(state.lesson.completedActivities ?? []),...(selectedPhrase()?[activity]:[])])];
+      const index = ACTIVITIES.indexOf(activity); await saveLessonFields({ completedActivities: completed, currentActivity: index === 3 ? 'varisai' : ACTIVITIES[index + 1] });
+      if (index === 3) { const missing=ACTIVITIES.filter(a=>!availablePhrases(a).length);await library();toast(missing.length?'Your choices are saved. Source notation is still needed for: '+missing.map(a=>LABELS[a]).join(', '):'Journey complete. Your choices are saved for next time.'); } else { render(); window.scrollTo(0, 0); }
+    }));
+    root.querySelectorAll('[data-source]').forEach(b => b.addEventListener('click', () => action(()=>{const file=state.files.find(f=>f.id===b.dataset.source);if(!file)throw new Error('Source file is unavailable. Reopen the song or restore a verified backup.');openSourceFile(file);})));
+    bind('record-take', () => action(recordTake));
+    root.querySelectorAll('[data-capture]').forEach(b=>b.addEventListener('click',()=>action(()=>recoverRecording(b.dataset.capture))));
+    root.querySelectorAll('[data-empty-capture]').forEach(b=>b.addEventListener('click',()=>action(async()=>{await discardEmptyCapture(b.dataset.emptyCapture);state.pending=await readPendingCaptures();})));
+    bind('view-history',()=>action(showHistory));
+  } else if (state.view === 'backup') {
+    root.querySelectorAll('[data-export-capture]').forEach(b=>b.addEventListener('click',()=>action(async()=>{const id=b.dataset.exportCapture;if(state.recording?.id===id)throw new Error('Stop the recording first.');const {file}=await captureFile(id),digest=await sha256(file),url=URL.createObjectURL(file);const previous=state.captureDownloads.get(id);if(previous)URL.revokeObjectURL(previous.url);state.captureDownloads.set(id,{file,digest,url});toast('File ready. Tap Save capture to Files or Download file. Verify the independent file before clearing its spool.');})));
+    root.querySelectorAll('[data-save-capture]').forEach(b=>b.addEventListener('click',()=>{if(state.busy)return;const ready=state.captureDownloads.get(b.dataset.saveCapture);if(!ready)return;const saving=saveFile(ready.file,ready.file.name);action(async()=>{await saving;state.captureExports.set(b.dataset.saveCapture,ready.digest);toast('Check the separate file in Files before clearing its spool.');});}));
+    root.querySelectorAll('[data-download-capture]').forEach(b=>b.addEventListener('click',()=>{const ready=state.captureDownloads.get(b.dataset.downloadCapture);if(ready){state.captureExports.set(b.dataset.downloadCapture,ready.digest);setTimeout(()=>{if(state.view==='backup')render();},0);}}));
+    root.querySelectorAll('[data-clear-exported-capture]').forEach(b=>b.addEventListener('click',()=>action(async()=>{const id=b.dataset.clearExportedCapture,{file}=await captureFile(id);if(await sha256(file)!==state.captureExports.get(id))throw new Error('Capture changed; save its current completed portion first.');if(confirm('Have you checked the exported capture in Files? Clear only its local spool after verifying that independent copy.')){await forgetSavedCapture(id);state.captureExports.delete(id);const prepared=state.captureDownloads.get(id);if(prepared)URL.revokeObjectURL(prepared.url);state.captureDownloads.delete(id);state.pending=await readPendingCaptures();}})));
+    root.querySelectorAll('[data-empty-capture]').forEach(b=>b.addEventListener('click',()=>action(async()=>{await discardEmptyCapture(b.dataset.emptyCapture);state.pending=await readPendingCaptures();})));
+    bind('confirm-restore', () => action(confirmRestore));
+    bind('export-backup', () => action(async () => {
+      const capturePending=await readPendingCaptures();if(state.captureError)throw new Error('Capture storage is unavailable; a complete backup cannot be verified.');if(capturePending.length)throw new Error('This backup would omit interrupted captures. Open their song and recover the completed chunks first.');
+      if(state.backupURL)URL.revokeObjectURL(state.backupURL);state.backup = (await state.store.exportBackupBlob()).blob;state.backupURL=URL.createObjectURL(state.backup); render(); toast('Backup verified. Tap Save backup and save an independent copy in Files.');
+    }));
+    bind('save-backup', () => { saveFile(state.backup, `Raga-practice-${new Date().toISOString().slice(0, 10)}.json`)?.catch(error => { if (error.name !== 'AbortError') toast(error.message, true); }); });
+    document.querySelector('#backup-file').addEventListener('change', event => { const file = event.target.files[0]; if (file) action(() => previewBackup(file)); });
+  } else if (state.view === 'offline') {
+    bind('persist-storage', () => action(async () => { const result = await state.store.requestPersistence(); toast(result.granted ? 'The browser granted persistent storage. Still keep a backup in Files.' : 'Persistent storage was not granted. Keep independent backups in Files.'); }));
+  }
+}
+player.addEventListener('state', updatePlayerState);
+player.addEventListener('progress', event => {
+  const { index, elapsed, duration } = event.detail;
+  root.querySelectorAll('[data-note]').forEach(n => n.classList.toggle('is-current', Number(n.dataset.note) === index));
+  const fill = document.querySelector('#progress-fill'); if (fill) fill.style.width = `${Math.min(100, elapsed / duration * 100)}%`;
+  const label = document.querySelector('#elapsed'); if (label) label.textContent = `${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}`;
+  const beat=document.querySelector('#beat-label');if(beat&&state.currentPhrase){const count=state.lesson.settings.count,pulse=60/effectiveBPM(state.currentPhrase)/(state.lesson.settings.speed??1);beat.textContent=`Pulse ${Math.floor(elapsed/pulse)%count+1}/${count}`;}
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) {player.stop();if(state.recording)state.recording.stop({isInterrupted:true});} });
+document.addEventListener('ocrprogress', event => {
+  if(preparationController?.signal.aborted)return;
+  const label = document.querySelector('#prepare-progress'); if (label) label.textContent = `Reading locally: ${event.detail.status}${event.detail.progress ? ` · ${Math.round(event.detail.progress * 100)}%` : ''}`;
+});
+window.addEventListener('pagehide', () => { player.stop(); if (state.recording) state.recording.stop({isInterrupted:true}); });
+window.addEventListener('beforeunload',event=>{if(state.retainedDraft||state.view==='import'||state.view==='preview'||state.recording){event.preventDefault();event.returnValue='';}});
+async function start() {
+  try {
+    state.store = await openStore();
+    const response = await fetch(new URL('../assets/ragas.json', import.meta.url)); if (!response.ok) throw new Error('Raga outlines are not downloaded yet. Reconnect once to open the app.');
+    const catalog = await response.json(); state.catalog = Array.isArray(catalog) ? catalog : catalog.profiles;
+    state.lessons = await state.store.listLessons(); state.pending=await readPendingCaptures(); render();
+    if(isSecureContext&&navigator.serviceWorker){
+      const registration=await navigator.serviceWorker.getRegistration(new URL('../',import.meta.url));
+      const activeVersion=registration?.active?new URL(registration.active.scriptURL).searchParams.get('v'):null;
+      if(activeVersion){state.offlineReady=await cachedPackageVerified(activeVersion);state.offlineVersion=state.offlineReady?activeVersion:null;if(!['import','preview'].includes(state.view))render();}
+    }
+
+  } catch (error) {
+    root.innerHTML = `<main class="shell"><h1>Your library could not open.</h1><div class="card view-error spacer"><p>${esc(error.message)}</p><p class="small-spacer">Use Safari in normal browsing mode at the same HTTPS address. Your native app and original Notes are not changed.</p></div></main>`;
+  }
+}
+navigator.serviceWorker?.addEventListener('message',event=>{const d=event.data;if(d?.type!=='download-progress'||!state.busy||!Number.isInteger(d.downloaded)||!Number.isInteger(d.total)||d.total<1||d.total>1000||d.downloaded<0||d.downloaded>d.total)return;const target=document.querySelector('#offline-progress')??document.querySelector('#notice');clearTimeout(toast.timer);target.hidden=false;target.textContent=`Downloading ${d.downloaded} of ${d.total} offline files…`;});
+start();
