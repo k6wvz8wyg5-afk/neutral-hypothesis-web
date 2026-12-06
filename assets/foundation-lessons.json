@@ -1,0 +1,3745 @@
+{
+  "format": "RagaPracticeFoundationLessons",
+  "version": 1,
+  "lessons": [
+    {
+      "family": "sarali",
+      "number": 1,
+      "title": "Simple ascent/descent",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 2,
+      "firstSpeedPulses": 16,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 2,
+      "title": "Focus on R and N",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r - s r - | s r | g m ||",
+        "s r g m | p d | n S ||",
+        "S n - S n - | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "sr-sr-|sr|gm",
+        "srgm|pd|nS",
+        "Sn-Sn-|Sn|dp",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srsrsrgm",
+        "srgmpdnS",
+        "SnSnSndp",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 3,
+      "title": "Focus on G and D",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g - s | r g - | s r ||",
+        "s r g m | p d | n S ||",
+        "S n d - s | n d - | s n ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srg-s|rg-|sr",
+        "srgm|pd|nS",
+        "Snd-s|nd-|sn",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgsrgsr",
+        "srgmpdnS",
+        "Sndsndsn",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [
+        {
+          "row": 3,
+          "slot": 4,
+          "literal": "s",
+          "issue": "Possible upper-S octave typo in source; preserve literal."
+        },
+        {
+          "row": 3,
+          "slot": 7,
+          "literal": "s",
+          "issue": "Possible upper-S octave typo in source; preserve literal."
+        }
+      ],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 4,
+      "title": "Focus on M and P",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m - | s r | g m - ||",
+        "s r g m | p d | n s ||",
+        "S n d p - | S n | d p - ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm-|sr|gm-",
+        "srgm|pd|ns",
+        "Sndp-|Sn|dp-",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmsrgm",
+        "srgmpdns",
+        "SndpSndp",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [
+        {
+          "row": 2,
+          "slot": 8,
+          "literal": "s",
+          "issue": "Plain ascent ends middle-s in source; possible upper-S typo; preserve literal."
+        }
+      ],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 5,
+      "title": "Focus on P and M (dheergam); and R, N",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p , - | s r ||",
+        "s r g m | p d | n S ||",
+        "S n d p | m , - | S n ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|p,-|sr",
+        "srgm|pd|nS",
+        "Sndp|m,-|Sn",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmp,sr",
+        "srgmpdnS",
+        "Sndpm,Sn",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 6,
+      "title": "Focus on G and D",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p d - | s r ||",
+        "s r g m | p d | n S ||",
+        "S n d p | m g - | S n ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd-|sr",
+        "srgm|pd|nS",
+        "Sndp|mg-|Sn",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdsr",
+        "srgmpdnS",
+        "SndpmgSn",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 7,
+      "title": "Focus on N and R (dheergam)",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p d | n , ||",
+        "s r g m | p d | n S ||",
+        "S n d p | m g | r , ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|n,",
+        "srgm|pd|nS",
+        "Sndp|mg|r,",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdn,",
+        "srgmpdnS",
+        "Sndpmgr,",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 8,
+      "title": "Zig Zag with Focus on pmgr and mpdn",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p m | g r ||",
+        "s r g m | p d | n S ||",
+        "S n d p | m p | d n ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pm|gr",
+        "srgm|pd|nS",
+        "Sndp|mp|dn",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmpmgr",
+        "srgmpdnS",
+        "Sndpmpdn",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 9,
+      "title": "Zig Zag with Focus on pmdp and mpgm",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p m | d p ||",
+        "s r g m | p d | n S ||",
+        "S n d p | m p | g m ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pm|dp",
+        "srgm|pd|nS",
+        "Sndp|mp|gm",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmpmdp",
+        "srgmpdnS",
+        "Sndpmpgm",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 10,
+      "title": "Focus on P (dheergam), region between G and N; resting on G (nyaasa swaram)",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p , | g m ||",
+        "p , , , | p , | , , ||",
+        "g m p d | n d | p m ||",
+        "g m p - g | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|p,|gm",
+        "p,,,|p,|,,",
+        "gmpd|nd|pm",
+        "gmp-g|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmp,gm",
+        "p,,,p,,,",
+        "gmpdndpm",
+        "gmpgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 11,
+      "title": "Focus on dheergams at S, N, D, P; Snd, Ndp, Dpm; Janta at p",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "S , n d | n , | d p ||",
+        "d , p m | p , | p , ||",
+        "g m p d | n d | p m ||",
+        "g m p - g | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "S,nd|n,|dp",
+        "d,pm|p,|p,",
+        "gmpd|nd|pm",
+        "gmp-g|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "S,ndn,dp",
+        "d,pmp,p,",
+        "gmpdndpm",
+        "gmpgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 12,
+      "title": "Preview of Janta (sphuritam): SS, nn, dd, pp; dheergam at paa",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "S S n d | n n | d p ||",
+        "d d p m | p , | p , ||",
+        "g m p d | n d | p m ||",
+        "g m p - g | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "SSnd|nn|dp",
+        "ddpm|p,|p,",
+        "gmpd|nd|pm",
+        "gmp-g|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "SSndnndp",
+        "ddpmp,p,",
+        "gmpdndpm",
+        "gmpgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 13,
+      "title": "ZigZag srgr G, gmpmP; dheergam at G, P, D; M\u2013N region",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g r | g , - | g m ||",
+        "p m p , - | d p | d , ||",
+        "m p d p | d n | d p ||",
+        "m p d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgr|g,-|gm",
+        "pmp,-|dp|d,",
+        "mpdp|dn|dp",
+        "mpdp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgrg,gm",
+        "pmp,dpd,",
+        "mpdpdndp",
+        "mpdpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "sarali",
+      "number": 14,
+      "title": "Dheergam at P and S; Jantas at D and M",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | p , | p , ||",
+        "d d p , | m m | p , ||",
+        "d n S , | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|p,|p,",
+        "ddp,|mm|p,",
+        "dnS,|Sn|dp",
+        "Sndp|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgmp,p,",
+        "ddp,mmp,",
+        "dnS,Sndp",
+        "Sndpmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 1,
+      "title": "Basic ascent/descent with janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s r r | g g | m m ||",
+        "p p d d | n n | S S ||"
+      ],
+      "compactLiteralRows": [
+        "ssrr|gg|mm",
+        "ppdd|nn|SS"
+      ],
+      "normalizedSlotRows": [
+        "ssrrggmm",
+        "ppddnnSS"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 2,
+      "firstSpeedPulses": 16,
+      "flags": [
+        {
+          "issue": "Title says ascent/descent; supplied rows contain ascending only. No descent invented."
+        }
+      ],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 2,
+      "title": "Janta Emphasis (starting and ending) at each of the seven notes",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s r r | g g | m m ||",
+        "r r g g | m m | p p ||",
+        "g g m m | p p | d d ||",
+        "m m p p | d d | n n ||",
+        "p p d d | n n | S S ||",
+        "S S n n | d d | p p ||",
+        "n n d d | p p | m m ||",
+        "d d p p | m m | g g ||",
+        "p p m m | g g | r r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ssrr|gg|mm",
+        "rrgg|mm|pp",
+        "ggmm|pp|dd",
+        "mmpp|dd|nn",
+        "ppdd|nn|SS",
+        "SSnn|dd|pp",
+        "nndd|pp|mm",
+        "ddpp|mm|gg",
+        "ppmm|gg|rr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ssrrggmm",
+        "rrggmmpp",
+        "ggmmppdd",
+        "mmppddnn",
+        "ppddnnSS",
+        "SSnnddpp",
+        "nnddppmm",
+        "ddppmmgg",
+        "ppmmggrr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 80,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 3,
+      "title": "Zigzag: srgr-rgmg pattern, but in janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s r r | g g | r r ||",
+        "s s r r | g g | m m ||",
+        "r r g g | m m | g g ||",
+        "r r g g | m m | p p ||",
+        "g g m m | p p | m m ||",
+        "g g m m | p p | d d ||",
+        "m m p p | d d | p p ||",
+        "m m p p | d d | n n ||",
+        "p p d d | n n | d d ||",
+        "p p d d | n n | S S ||",
+        "S S n n | d d | n n ||",
+        "S S n n | d d | p p ||",
+        "n n d d | p p | d d ||",
+        "n n d d | p p | m m ||",
+        "d d p p | m m | p p ||",
+        "d d p p | m m | g g ||",
+        "p p m m | g g | m m ||",
+        "p p m m | g g | r r ||",
+        "m m g g | r r | g g ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ssrr|gg|rr",
+        "ssrr|gg|mm",
+        "rrgg|mm|gg",
+        "rrgg|mm|pp",
+        "ggmm|pp|mm",
+        "ggmm|pp|dd",
+        "mmpp|dd|pp",
+        "mmpp|dd|nn",
+        "ppdd|nn|dd",
+        "ppdd|nn|SS",
+        "SSnn|dd|nn",
+        "SSnn|dd|pp",
+        "nndd|pp|dd",
+        "nndd|pp|mm",
+        "ddpp|mm|pp",
+        "ddpp|mm|gg",
+        "ppmm|gg|mm",
+        "ppmm|gg|rr",
+        "mmgg|rr|gg",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ssrrggrr",
+        "ssrrggmm",
+        "rrggmmgg",
+        "rrggmmpp",
+        "ggmmppmm",
+        "ggmmppdd",
+        "mmppddpp",
+        "mmppddnn",
+        "ppddnndd",
+        "ppddnnSS",
+        "SSnnddnn",
+        "SSnnddpp",
+        "nnddppdd",
+        "nnddppmm",
+        "ddppmmpp",
+        "ddppmmgg",
+        "ppmmggmm",
+        "ppmmggrr",
+        "mmggrrgg",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 4,
+      "title": "Janta with single notes: ssr-ssr-sr, and pattern repeated",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s r - s | s r | s r ||",
+        "s s r r | g g | m m ||",
+        "r r g - r | r g | r g ||",
+        "r r g g | m m | p p ||",
+        "g g m - g | g m | g m ||",
+        "g g m m | p p | d d ||",
+        "m m p - m | m p | m p ||",
+        "m m p p | d d | n n ||",
+        "p p d - p | p d | p d ||",
+        "p p d d | n n | S S ||",
+        "S S n - S | S n | S n ||",
+        "S S n n | d d | p p ||",
+        "n n d - n | n d | n d ||",
+        "n n d d | p p | m m ||",
+        "d d p - d | d p | d p ||",
+        "d d p p | m m | g g ||",
+        "p p m - p | p m | p m ||",
+        "p p m m | g g | r r ||",
+        "m m g - m | m g | m g ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ssr-s|sr|sr",
+        "ssrr|gg|mm",
+        "rrg-r|rg|rg",
+        "rrgg|mm|pp",
+        "ggm-g|gm|gm",
+        "ggmm|pp|dd",
+        "mmp-m|mp|mp",
+        "mmpp|dd|nn",
+        "ppd-p|pd|pd",
+        "ppdd|nn|SS",
+        "SSn-S|Sn|Sn",
+        "SSnn|dd|pp",
+        "nnd-n|nd|nd",
+        "nndd|pp|mm",
+        "ddp-d|dp|dp",
+        "ddpp|mm|gg",
+        "ppm-p|pm|pm",
+        "ppmm|gg|rr",
+        "mmg-m|mg|mg",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ssrssrsr",
+        "ssrrggmm",
+        "rrgrrgrg",
+        "rrggmmpp",
+        "ggmggmgm",
+        "ggmmppdd",
+        "mmpmmpmp",
+        "mmppddnn",
+        "ppdppdpd",
+        "ppddnnSS",
+        "SSnSSnSn",
+        "SSnnddpp",
+        "nndnndnd",
+        "nnddppmm",
+        "ddpddpdp",
+        "ddppmmgg",
+        "ppmppmpm",
+        "ppmmggrr",
+        "mmgmmgmg",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 5,
+      "title": "Janta with single notes: ssrrg-srg, and pattern repeated",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s r r | g - s | r g ||",
+        "s s r r | g g | m m ||",
+        "r r g g | m - r | g m ||",
+        "r r g g | m m | p p ||",
+        "g g m m | p - g | m p ||",
+        "g g m m | p p | d d ||",
+        "m m p p | d - m | p d ||",
+        "m m p p | d d | n n ||",
+        "p p d d | n - p | d n ||",
+        "p p d d | n n | S S ||",
+        "S S n n | d - S | n d ||",
+        "S S n n | d d | p p ||",
+        "n n d d | p - n | d p ||",
+        "n n d d | p p | m m ||",
+        "d d p p | m - d | p m ||",
+        "d d p p | m m | g g ||",
+        "p p m m | g - p | m g ||",
+        "p p m m | g g | r r ||",
+        "m m g g | r - m | g r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ssrr|g-s|rg",
+        "ssrr|gg|mm",
+        "rrgg|m-r|gm",
+        "rrgg|mm|pp",
+        "ggmm|p-g|mp",
+        "ggmm|pp|dd",
+        "mmpp|d-m|pd",
+        "mmpp|dd|nn",
+        "ppdd|n-p|dn",
+        "ppdd|nn|SS",
+        "SSnn|d-S|nd",
+        "SSnn|dd|pp",
+        "nndd|p-n|dp",
+        "nndd|pp|mm",
+        "ddpp|m-d|pm",
+        "ddpp|mm|gg",
+        "ppmm|g-p|mg",
+        "ppmm|gg|rr",
+        "mmgg|r-m|gr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ssrrgsrg",
+        "ssrrggmm",
+        "rrggmrgm",
+        "rrggmmpp",
+        "ggmmpgmp",
+        "ggmmppdd",
+        "mmppdmpd",
+        "mmppddnn",
+        "ppddnpdn",
+        "ppddnnSS",
+        "SSnndSnd",
+        "SSnnddpp",
+        "nnddpndp",
+        "nnddppmm",
+        "ddppmdpm",
+        "ddppmmgg",
+        "ppmmgpmg",
+        "ppmmggrr",
+        "mmggrmgr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 6,
+      "title": "Janta with dheergams interspersed: ss,-rr,-gg, and pattern repeated",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s , r | r , | g g ||",
+        "s s r r | g g | m m ||",
+        "r r , g | g , | m m ||",
+        "r r g g | m m | p p ||",
+        "g g , m | m , | p p ||",
+        "g g m m | p p | d d ||",
+        "m m , p | p , | d d ||",
+        "m m p p | d d | n n ||",
+        "p p , d | d , | n n ||",
+        "p p d d | n n | S S ||",
+        "S S , n | n , | d d ||",
+        "S S n n | d d | p p ||",
+        "n n , d | d , | p p ||",
+        "n n d d | p p | m m ||",
+        "d d , p | p , | m m ||",
+        "d d p p | m m | g g ||",
+        "p p , m | m , | g g ||",
+        "p p m m | g g | r r ||",
+        "m m , g | g , | r r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ss,r|r,|gg",
+        "ssrr|gg|mm",
+        "rr,g|g,|mm",
+        "rrgg|mm|pp",
+        "gg,m|m,|pp",
+        "ggmm|pp|dd",
+        "mm,p|p,|dd",
+        "mmpp|dd|nn",
+        "pp,d|d,|nn",
+        "ppdd|nn|SS",
+        "SS,n|n,|dd",
+        "SSnn|dd|pp",
+        "nn,d|d,|pp",
+        "nndd|pp|mm",
+        "dd,p|p,|mm",
+        "ddpp|mm|gg",
+        "pp,m|m,|gg",
+        "ppmm|gg|rr",
+        "mm,g|g,|rr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ss,rr,gg",
+        "ssrrggmm",
+        "rr,gg,mm",
+        "rrggmmpp",
+        "gg,mm,pp",
+        "ggmmppdd",
+        "mm,pp,dd",
+        "mmppddnn",
+        "pp,dd,nn",
+        "ppddnnSS",
+        "SS,nn,dd",
+        "SSnnddpp",
+        "nn,dd,pp",
+        "nnddppmm",
+        "dd,pp,mm",
+        "ddppmmgg",
+        "pp,mm,gg",
+        "ppmmggrr",
+        "mm,gg,rr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 7,
+      "title": "Janta with alternate dheergams: s,s-r,r-gg, and pattern repeated",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s , s r | , r | g g ||",
+        "s s r r | g g | m m ||",
+        "r , r g | , g | m m ||",
+        "r r g g | m m | p p ||",
+        "g , g m | , m | p p ||",
+        "g g m m | p p | d d ||",
+        "m , m p | , p | d d ||",
+        "m m p p | d d | n n ||",
+        "p , p d | , d | n n ||",
+        "p p d d | n n | S S ||",
+        "S , S n | , n | d d ||",
+        "S S n n | d d | p p ||",
+        "n , n d | , d | p p ||",
+        "n n d d | p p | m m ||",
+        "d , d p | , p | m m ||",
+        "d d p p | m m | g g ||",
+        "p , p m | , m | g g ||",
+        "p p m m | g g | r r ||",
+        "m , m g | , g | r r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "s,sr|,r|gg",
+        "ssrr|gg|mm",
+        "r,rg|,g|mm",
+        "rrgg|mm|pp",
+        "g,gm|,m|pp",
+        "ggmm|pp|dd",
+        "m,mp|,p|dd",
+        "mmpp|dd|nn",
+        "p,pd|,d|nn",
+        "ppdd|nn|SS",
+        "S,Sn|,n|dd",
+        "SSnn|dd|pp",
+        "n,nd|,d|pp",
+        "nndd|pp|mm",
+        "d,dp|,p|mm",
+        "ddpp|mm|gg",
+        "p,pm|,m|gg",
+        "ppmm|gg|rr",
+        "m,mg|,g|rr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "s,sr,rgg",
+        "ssrrggmm",
+        "r,rg,gmm",
+        "rrggmmpp",
+        "g,gm,mpp",
+        "ggmmppdd",
+        "m,mp,pdd",
+        "mmppddnn",
+        "p,pd,dnn",
+        "ppddnnSS",
+        "S,Sn,ndd",
+        "SSnnddpp",
+        "n,nd,dpp",
+        "nnddppmm",
+        "d,dp,pmm",
+        "ddppmmgg",
+        "p,pm,mgg",
+        "ppmmggrr",
+        "m,mg,grr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 8,
+      "title": "Triple janta: sss-rrr-gg, and pattern repeated",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s s r | r r | g g ||",
+        "s s r r | g g | m m ||",
+        "r r r g | g g | m m ||",
+        "r r g g | m m | p p ||",
+        "g g g m | m m | p p ||",
+        "g g m m | p p | d d ||",
+        "m m m p | p p | d d ||",
+        "m m p p | d d | n n ||",
+        "p p p d | d d | n n ||",
+        "p p d d | n n | S S ||",
+        "S S S n | n n | d d ||",
+        "S S n n | d d | p p ||",
+        "n n n d | d d | p p ||",
+        "n n d d | p p | m m ||",
+        "d d d p | p p | m m ||",
+        "d d p p | m m | g g ||",
+        "p p p m | m m | g g ||",
+        "p p m m | g g | r r ||",
+        "m m m g | g g | r r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "sssr|rr|gg",
+        "ssrr|gg|mm",
+        "rrrg|gg|mm",
+        "rrgg|mm|pp",
+        "gggm|mm|pp",
+        "ggmm|pp|dd",
+        "mmmp|pp|dd",
+        "mmpp|dd|nn",
+        "pppd|dd|nn",
+        "ppdd|nn|SS",
+        "SSSn|nn|dd",
+        "SSnn|dd|pp",
+        "nnnd|dd|pp",
+        "nndd|pp|mm",
+        "dddp|pp|mm",
+        "ddpp|mm|gg",
+        "pppm|mm|gg",
+        "ppmm|gg|rr",
+        "mmmg|gg|rr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "sssrrrgg",
+        "ssrrggmm",
+        "rrrgggmm",
+        "rrggmmpp",
+        "gggmmmpp",
+        "ggmmppdd",
+        "mmmpppdd",
+        "mmppddnn",
+        "pppdddnn",
+        "ppddnnSS",
+        "SSSnnndd",
+        "SSnnddpp",
+        "nnndddpp",
+        "nnddppmm",
+        "dddpppmm",
+        "ddppmmgg",
+        "pppmmmgg",
+        "ppmmggrr",
+        "mmmgggrr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": null,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 9,
+      "title": "First and third note dheergams: s,rg,-srg, followed by janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s , r g | , - s | r g ||",
+        "s s r r | g g | m m ||",
+        "r , g m | , - r | g m ||",
+        "r r g g | m m | p p ||",
+        "g , m p | , - g | m p ||",
+        "g g m m | p p | d d ||",
+        "m , p d | , - m | p d ||",
+        "m m p p | d d | n n ||",
+        "p , d n | , - p | d n ||",
+        "p p d d | n n | S S ||",
+        "S , n d | , - S | n d ||",
+        "S S n n | d d | p p ||",
+        "n , d p | , - n | d p ||",
+        "n n d d | p p | m m ||",
+        "d , p m | , - d | p m ||",
+        "d d p p | m m | g g ||",
+        "p , m g | , - p | m g ||",
+        "p p m m | g g | r r ||",
+        "m , g r | , - m | g r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "s,rg|,-s|rg",
+        "ssrr|gg|mm",
+        "r,gm|,-r|gm",
+        "rrgg|mm|pp",
+        "g,mp|,-g|mp",
+        "ggmm|pp|dd",
+        "m,pd|,-m|pd",
+        "mmpp|dd|nn",
+        "p,dn|,-p|dn",
+        "ppdd|nn|SS",
+        "S,nd|,-S|nd",
+        "SSnn|dd|pp",
+        "n,dp|,-n|dp",
+        "nndd|pp|mm",
+        "d,pm|,-d|pm",
+        "ddpp|mm|gg",
+        "p,mg|,-p|mg",
+        "ppmm|gg|rr",
+        "m,gr|,-m|gr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "s,rg,srg",
+        "ssrrggmm",
+        "r,gm,rgm",
+        "rrggmmpp",
+        "g,mp,gmp",
+        "ggmmppdd",
+        "m,pd,mpd",
+        "mmppddnn",
+        "p,dn,pdn",
+        "ppddnnSS",
+        "S,nd,Snd",
+        "SSnnddpp",
+        "n,dp,ndp",
+        "nnddppmm",
+        "d,pm,dpm",
+        "ddppmmgg",
+        "p,mg,pmg",
+        "ppmmggrr",
+        "m,gr,mgr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": true,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 10,
+      "title": "Second and third note dheergams: sr,g,-srg, followed by janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r , g | , - s | r g ||",
+        "s s r r | g g | m m ||",
+        "r g , m | , - r | g m ||",
+        "r r g g | m m | p p ||",
+        "g m , p | , - g | m p ||",
+        "g g m m | p p | d d ||",
+        "m p , d | , - m | p d ||",
+        "m m p p | d d | n n ||",
+        "p d , n | , - p | d n ||",
+        "p p d d | n n | S S ||",
+        "S n , d | , - S | n d ||",
+        "S S n n | d d | p p ||",
+        "n d , p | , - n | d p ||",
+        "n n d d | p p | m m ||",
+        "d p , m | , - d | p m ||",
+        "d d p p | m m | g g ||",
+        "p m , g | , - p | m g ||",
+        "p p m m | g g | r r ||",
+        "m g , r | , - m | g r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "sr,g|,-s|rg",
+        "ssrr|gg|mm",
+        "rg,m|,-r|gm",
+        "rrgg|mm|pp",
+        "gm,p|,-g|mp",
+        "ggmm|pp|dd",
+        "mp,d|,-m|pd",
+        "mmpp|dd|nn",
+        "pd,n|,-p|dn",
+        "ppdd|nn|SS",
+        "Sn,d|,-S|nd",
+        "SSnn|dd|pp",
+        "nd,p|,-n|dp",
+        "nndd|pp|mm",
+        "dp,m|,-d|pm",
+        "ddpp|mm|gg",
+        "pm,g|,-p|mg",
+        "ppmm|gg|rr",
+        "mg,r|,-m|gr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "sr,g,srg",
+        "ssrrggmm",
+        "rg,m,rgm",
+        "rrggmmpp",
+        "gm,p,gmp",
+        "ggmmppdd",
+        "mp,d,mpd",
+        "mmppddnn",
+        "pd,n,pdn",
+        "ppddnnSS",
+        "Sn,d,Snd",
+        "SSnnddpp",
+        "nd,p,ndp",
+        "nnddppmm",
+        "dp,m,dpm",
+        "ddppmmgg",
+        "pm,g,pmg",
+        "ppmmggrr",
+        "mg,r,mgr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": null,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 11,
+      "title": "First and second note dheergams: s,r,g-srg, followed by janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s , r , | g - s | r g ||",
+        "s s r r | g g | m m ||",
+        "r , g , | m - r | g m ||",
+        "r r g g | m m | p p ||",
+        "g , m , | p - g | m p ||",
+        "g g m m | p p | d d ||",
+        "m , p , | d - m | p d ||",
+        "m m p p | d d | n n ||",
+        "p , d , | n - p | d n ||",
+        "p p d d | n n | S S ||",
+        "S , n , | d - S | n d ||",
+        "S S n n | d d | p p ||",
+        "n , d , | p - n | d p ||",
+        "n n d d | p p | m m ||",
+        "d , p , | m - d | p m ||",
+        "d d p p | m m | g g ||",
+        "p , m , | g - p | m g ||",
+        "p p m m | g g | r r ||",
+        "m , g , | r - m | g r ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "s,r,|g-s|rg",
+        "ssrr|gg|mm",
+        "r,g,|m-r|gm",
+        "rrgg|mm|pp",
+        "g,m,|p-g|mp",
+        "ggmm|pp|dd",
+        "m,p,|d-m|pd",
+        "mmpp|dd|nn",
+        "p,d,|n-p|dn",
+        "ppdd|nn|SS",
+        "S,n,|d-S|nd",
+        "SSnn|dd|pp",
+        "n,d,|p-n|dp",
+        "nndd|pp|mm",
+        "d,p,|m-d|pm",
+        "ddpp|mm|gg",
+        "p,m,|g-p|mg",
+        "ppmm|gg|rr",
+        "m,g,|r-m|gr",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "s,r,gsrg",
+        "ssrrggmm",
+        "r,g,mrgm",
+        "rrggmmpp",
+        "g,m,pgmp",
+        "ggmmppdd",
+        "m,p,dmpd",
+        "mmppddnn",
+        "p,d,npdn",
+        "ppddnnSS",
+        "S,n,dSnd",
+        "SSnnddpp",
+        "n,d,pndp",
+        "nnddppmm",
+        "d,p,mdpm",
+        "ddppmmgg",
+        "p,m,gpmg",
+        "ppmmggrr",
+        "m,g,rmgr",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "janta",
+      "number": 12,
+      "title": "Dhatu-style jumps and zigzag: ssmmggrr, followed by janta",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s s m m | g g | r r ||",
+        "s s r r | g g | m m ||",
+        "r r p p | m m | g g ||",
+        "r r g g | m m | p p ||",
+        "g g d d | p p | m m ||",
+        "g g m m | p p | d d ||",
+        "m m n n | d d | p p ||",
+        "m m p p | d d | n n ||",
+        "p p S S | n n | d d ||",
+        "p p d d | n n | S S ||",
+        "S S p p | d d | n n ||",
+        "S S n n | d d | p p ||",
+        "n n m m | p p | d d ||",
+        "n n d d | p p | m m ||",
+        "d d g g | m m | p p ||",
+        "d d p p | m m | g g ||",
+        "p p r r | g g | m m ||",
+        "p p m m | g g | r r ||",
+        "m m s s | r r | g g ||",
+        "m m g g | r r | s s ||"
+      ],
+      "compactLiteralRows": [
+        "ssmm|gg|rr",
+        "ssrr|gg|mm",
+        "rrpp|mm|gg",
+        "rrgg|mm|pp",
+        "ggdd|pp|mm",
+        "ggmm|pp|dd",
+        "mmnn|dd|pp",
+        "mmpp|dd|nn",
+        "ppSS|nn|dd",
+        "ppdd|nn|SS",
+        "SSpp|dd|nn",
+        "SSnn|dd|pp",
+        "nnmm|pp|dd",
+        "nndd|pp|mm",
+        "ddgg|mm|pp",
+        "ddpp|mm|gg",
+        "pprr|gg|mm",
+        "ppmm|gg|rr",
+        "mmss|rr|gg",
+        "mmgg|rr|ss"
+      ],
+      "normalizedSlotRows": [
+        "ssmmggrr",
+        "ssrrggmm",
+        "rrppmmgg",
+        "rrggmmpp",
+        "ggddppmm",
+        "ggmmppdd",
+        "mmnnddpp",
+        "mmppddnn",
+        "ppSSnndd",
+        "ppddnnSS",
+        "SSppddnn",
+        "SSnnddpp",
+        "nnmmppdd",
+        "nnddppmm",
+        "ddggmmpp",
+        "ddppmmgg",
+        "pprrggmm",
+        "ppmmggrr",
+        "mmssrrgg",
+        "mmggrrss"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": [],
+      "sourceCheckbox": false,
+      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+    },
+    {
+      "family": "dhatu",
+      "number": 1,
+      "title": "Dhatu varisai 1",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s m g m | r g | s r ||",
+        "s g r g | s r | g m ||",
+        "r p m p | g m | r g ||",
+        "r m g m | r g | m p ||",
+        "g d p d | m p | g m ||",
+        "g p m p | g m | p d ||",
+        "m n d n | p d | m p ||",
+        "m d p d | m p | d n ||",
+        "p S n S | d n | p d ||",
+        "p n d n | p d | n S ||",
+        "S p d p | n d | S n ||",
+        "S d n d | S n | d p ||",
+        "n m p m | d p | n d || -",
+        "n p d p | n d | p m ||",
+        "d m g m | p m | d p ||",
+        "d m p m | d p | m g ||",
+        "p r g r | m g | p m ||",
+        "p g m g | p m | g r ||",
+        "m s r s | g r | m g ||",
+        "m r g r | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "smgm|rg|sr",
+        "sgrg|sr|gm",
+        "rpmp|gm|rg",
+        "rmgm|rg|mp",
+        "gdpd|mp|gm",
+        "gpmp|gm|pd",
+        "mndn|pd|mp",
+        "mdpd|mp|dn",
+        "pSnS|dn|pd",
+        "pndn|pd|nS",
+        "Spdp|nd|Sn",
+        "Sdnd|Sn|dp",
+        "nmpm|dp|nd||-",
+        "npdp|nd|pm",
+        "dmgm|pm|dp",
+        "dmpm|dp|mg",
+        "prgr|mg|pm",
+        "pgmg|pm|gr",
+        "msrs|gr|mg",
+        "mrgr|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "smgmrgsr",
+        "sgrgsrgm",
+        "rpmpgmrg",
+        "rmgmrgmp",
+        "gdpdmpgm",
+        "gpmpgmpd",
+        "mndnpdmp",
+        "mdpdmpdn",
+        "pSnSdnpd",
+        "pndnpdnS",
+        "SpdpndSn",
+        "SdndSndp",
+        "nmpmdpnd",
+        "npdpndpm",
+        "dmgmpmdp",
+        "dmpmdpmg",
+        "prgrmgpm",
+        "pgmgpmgr",
+        "msrsgrmg",
+        "mrgrmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": []
+    },
+    {
+      "family": "dhatu",
+      "number": 2,
+      "title": "Dhatu varisai 2",
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r s g | r g | r m ||",
+        "s m g r | s r | g m ||",
+        "r g r m | g m | g p ||",
+        "r p m g | r g | m p ||",
+        "g m g p | m p | m d ||",
+        "g d p m | g m | p d ||",
+        "m p m d | p d | p n ||",
+        "m n d p | m p | d n ||",
+        "p d p n | d n | d S ||",
+        "p S n d | p d | n S ||",
+        "S n S d | n d | n p ||",
+        "S p d n | S n | d p ||",
+        "n d n p | d p | d m ||",
+        "n m p d | n d | p m ||",
+        "d p d m | p m | p g ||",
+        "d g m p | d p | m g ||",
+        "p m p g | m g | m r ||",
+        "p r g m | p m | g r ||",
+        "m g m r | g r | g s ||",
+        "m s r g | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srsg|rg|rm",
+        "smgr|sr|gm",
+        "rgrm|gm|gp",
+        "rpmg|rg|mp",
+        "gmgp|mp|md",
+        "gdpm|gm|pd",
+        "mpmd|pd|pn",
+        "mndp|mp|dn",
+        "pdpn|dn|dS",
+        "pSnd|pd|nS",
+        "SnSd|nd|np",
+        "Spdn|Sn|dp",
+        "ndnp|dp|dm",
+        "nmpd|nd|pm",
+        "dpdm|pm|pg",
+        "dgmp|dp|mg",
+        "pmpg|mg|mr",
+        "prgm|pm|gr",
+        "mgmr|gr|gs",
+        "msrg|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srsgrgrm",
+        "smgrsrgm",
+        "rgrmgmgp",
+        "rpmgrgmp",
+        "gmgpmpmd",
+        "gdpmgmpd",
+        "mpmdpdpn",
+        "mndpmpdn",
+        "pdpndndS",
+        "pSndpdnS",
+        "SnSdndnp",
+        "SpdnSndp",
+        "ndnpdpdm",
+        "nmpdndpm",
+        "dpdmpmpg",
+        "dgmpdpmg",
+        "pmpgmgmr",
+        "prgmpmgr",
+        "mgmrgrgs",
+        "msrgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "rowCount": 20,
+      "firstSpeedPulses": 160,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 1,
+      "title": "Chatushra Jaati DRUVA TALAM Alankaram",
+      "tala": "Dhruva",
+      "pulsesPerCycle": 14,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m | g r | s r g r | s r g m ||",
+        "r g m p | m g | r g m g | r g m p ||",
+        "g m p d | p m | g m p m | g m p d ||",
+        "m p d n | d p | m p d p | m p d n ||",
+        "p d n S | n d | p d n d | p d n S ||",
+        "S n d p | d n | S n d n | S n d p ||",
+        "n d p m | p d | n d p d | n d p m ||",
+        "d p m g | m p | d p m p | d p m g ||",
+        "p m g r | g m | p m g m | p m g r ||",
+        "m g r s | r g | m g r g | m g r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|gr|srgr|srgm",
+        "rgmp|mg|rgmg|rgmp",
+        "gmpd|pm|gmpm|gmpd",
+        "mpdn|dp|mpdp|mpdn",
+        "pdnS|nd|pdnd|pdnS",
+        "Sndp|dn|Sndn|Sndp",
+        "ndpm|pd|ndpd|ndpm",
+        "dpmg|mp|dpmp|dpmg",
+        "pmgr|gm|pmgm|pmgr",
+        "mgrs|rg|mgrg|mgrs"
+      ],
+      "normalizedSlotRows": [
+        "srgmgrsrgrsrgm",
+        "rgmpmgrgmgrgmp",
+        "gmpdpmgmpmgmpd",
+        "mpdndpmpdpmpdn",
+        "pdnSndpdndpdnS",
+        "SndpdnSndnSndp",
+        "ndpmpdndpdndpm",
+        "dpmgmpdpmpdpmg",
+        "pmgrgmpmgmpmgr",
+        "mgrsrgmgrgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        4,
+        4
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 140,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 2,
+      "title": "Chatushra Jaati MATYA TALAM Alankaram",
+      "tala": "Matya",
+      "pulsesPerCycle": 10,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g r | s r | s r g m ||",
+        "r g m g | r g | r g m p ||",
+        "g m p m | g m | g m p d ||",
+        "m p d p | m p | m p d n ||",
+        "p d n d | p d | p d n S ||",
+        "S n d n | S n | S n d p ||",
+        "n d p d | n d | n d p m ||",
+        "d p m p | d p | d p m g ||",
+        "p m g m | p m | p m g r ||",
+        "m g r g | m g | m g r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgr|sr|srgm",
+        "rgmg|rg|rgmp",
+        "gmpm|gm|gmpd",
+        "mpdp|mp|mpdn",
+        "pdnd|pd|pdnS",
+        "Sndn|Sn|Sndp",
+        "ndpd|nd|ndpm",
+        "dpmp|dp|dpmg",
+        "pmgm|pm|pmgr",
+        "mgrg|mg|mgrs"
+      ],
+      "normalizedSlotRows": [
+        "srgrsrsrgm",
+        "rgmgrgrgmp",
+        "gmpmgmgmpd",
+        "mpdpmpmpdn",
+        "pdndpdpdnS",
+        "SndnSnSndp",
+        "ndpdndndpm",
+        "dpmpdpdpmg",
+        "pmgmpmpmgr",
+        "mgrgmgmgrs"
+      ],
+      "rowGroups": [
+        4,
+        2,
+        4
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 100,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 3,
+      "title": "Chatushra Jati RUPAKA TALAM Alankaram",
+      "tala": "Rupaka",
+      "pulsesPerCycle": 6,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r | s r g m ||",
+        "r g | r g m p ||",
+        "g m | g m p d ||",
+        "m p | m p d n ||",
+        "p d | p d n S ||",
+        "S n | S n d p ||",
+        "n d | n d p m ||",
+        "d p | d p m g ||",
+        "p m | p m g r ||",
+        "m g | m g r s ||"
+      ],
+      "compactLiteralRows": [
+        "sr|srgm",
+        "rg|rgmp",
+        "gm|gmpd",
+        "mp|mpdn",
+        "pd|pdnS",
+        "Sn|Sndp",
+        "nd|ndpm",
+        "dp|dpmg",
+        "pm|pmgr",
+        "mg|mgrs"
+      ],
+      "normalizedSlotRows": [
+        "srsrgm",
+        "rgrgmp",
+        "gmgmpd",
+        "mpmpdn",
+        "pdpdnS",
+        "SnSndp",
+        "ndndpm",
+        "dpdpmg",
+        "pmpmgr",
+        "mgmgrs"
+      ],
+      "rowGroups": [
+        2,
+        4
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 60,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 4,
+      "title": "Mishra Jati JHAMPA TALAM Alankaram",
+      "tala": "Jhampa",
+      "pulsesPerCycle": 10,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g s r s r | g | m , ||",
+        "r g m r g r g | m | p , ||",
+        "g m p g m g m | p | d , ||",
+        "m p d m p m p | d | n , ||",
+        "p d n p d p d | n | S , ||",
+        "S n d S n S n | d | p , ||",
+        "n d p n d n d | p | m , ||",
+        "d p m d p d p | m | g , ||",
+        "p m g p m p m | g | r , ||",
+        "m g r m g m g | r | s , ||"
+      ],
+      "compactLiteralRows": [
+        "srgsrsr|g|m,",
+        "rgmrgrg|m|p,",
+        "gmpgmgm|p|d,",
+        "mpdmpmp|d|n,",
+        "pdnpdpd|n|S,",
+        "SndSnSn|d|p,",
+        "ndpndnd|p|m,",
+        "dpmdpdp|m|g,",
+        "pmgpmpm|g|r,",
+        "mgrmgmg|r|s,"
+      ],
+      "normalizedSlotRows": [
+        "srgsrsrgm,",
+        "rgmrgrgmp,",
+        "gmpgmgmpd,",
+        "mpdmpmpdn,",
+        "pdnpdpdnS,",
+        "SndSnSndp,",
+        "ndpndndpm,",
+        "dpmdpdpmg,",
+        "pmgpmpmgr,",
+        "mgrmgmgrs,"
+      ],
+      "rowGroups": [
+        7,
+        1,
+        2
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 100,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 5,
+      "title": "Thrisra Jati TRIPUTA TALAM Alankaram",
+      "tala": "Triputa",
+      "pulsesPerCycle": 7,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g | s r | g m ||",
+        "r g m | r g | m p ||",
+        "g m p | g m | p d ||",
+        "m p d | m p | d n ||",
+        "p d n | p d | n S ||",
+        "S n d | S n | d p ||",
+        "n d p | n d | p m ||",
+        "d p m | d p | m g ||",
+        "p m g | p m | g r ||",
+        "m g r | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srg|sr|gm",
+        "rgm|rg|mp",
+        "gmp|gm|pd",
+        "mpd|mp|dn",
+        "pdn|pd|nS",
+        "Snd|Sn|dp",
+        "ndp|nd|pm",
+        "dpm|dp|mg",
+        "pmg|pm|gr",
+        "mgr|mg|rs"
+      ],
+      "normalizedSlotRows": [
+        "srgsrgm",
+        "rgmrgmp",
+        "gmpgmpd",
+        "mpdmpdn",
+        "pdnpdnS",
+        "SndSndp",
+        "ndpndpm",
+        "dpmdpmg",
+        "pmgpmgr",
+        "mgrmgrs"
+      ],
+      "rowGroups": [
+        3,
+        2,
+        2
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 70,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 6,
+      "title": "Khanda Jati ATA TALAM Alankaram",
+      "tala": "Ata",
+      "pulsesPerCycle": 14,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r , g , | s , r g , | m , | m , ||",
+        "r g , m , | r , g m , | p , | p , ||",
+        "g m , p , | g , m p , | d , | d , ||",
+        "m p , d , | m , p d , | n , | n , ||",
+        "p d , n , | p , d n , | S , | S , ||",
+        "S n , d , | S , n d , | p , | p , ||",
+        "n d , p , | n , d p , | m , | m , ||",
+        "d p , m , | d , p m , | g , | g , ||",
+        "p m , g , | p , m g , | r , | r , ||",
+        "m g , r , | m , g r , | s , | s , ||"
+      ],
+      "compactLiteralRows": [
+        "sr,g,|s,rg,|m,|m,",
+        "rg,m,|r,gm,|p,|p,",
+        "gm,p,|g,mp,|d,|d,",
+        "mp,d,|m,pd,|n,|n,",
+        "pd,n,|p,dn,|S,|S,",
+        "Sn,d,|S,nd,|p,|p,",
+        "nd,p,|n,dp,|m,|m,",
+        "dp,m,|d,pm,|g,|g,",
+        "pm,g,|p,mg,|r,|r,",
+        "mg,r,|m,gr,|s,|s,"
+      ],
+      "normalizedSlotRows": [
+        "sr,g,s,rg,m,m,",
+        "rg,m,r,gm,p,p,",
+        "gm,p,g,mp,d,d,",
+        "mp,d,m,pd,n,n,",
+        "pd,n,p,dn,S,S,",
+        "Sn,d,S,nd,p,p,",
+        "nd,p,n,dp,m,m,",
+        "dp,m,d,pm,g,g,",
+        "pm,g,p,mg,r,r,",
+        "mg,r,m,gr,s,s,"
+      ],
+      "rowGroups": [
+        5,
+        5,
+        2,
+        2
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 140,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 7,
+      "title": "Chatushra Jati EKA TALAM Alankaram",
+      "tala": "Eka",
+      "pulsesPerCycle": 4,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r g m ||",
+        "r g m p ||",
+        "g m p d ||",
+        "m p d n ||",
+        "p d n S ||",
+        "S n d p ||",
+        "n d p m ||",
+        "d p m g ||",
+        "p m g r ||",
+        "m g r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm",
+        "rgmp",
+        "gmpd",
+        "mpdn",
+        "pdnS",
+        "Sndp",
+        "ndpm",
+        "dpmg",
+        "pmgr",
+        "mgrs"
+      ],
+      "normalizedSlotRows": [
+        "srgm",
+        "rgmp",
+        "gmpd",
+        "mpdn",
+        "pdnS",
+        "Sndp",
+        "ndpm",
+        "dpmg",
+        "pmgr",
+        "mgrs"
+      ],
+      "rowGroups": [
+        4
+      ],
+      "rowCount": 10,
+      "firstSpeedPulses": 40,
+      "flags": []
+    },
+    {
+      "family": "alankaram",
+      "number": 8,
+      "title": "Sankeerna Jati EKA TALAM Alankaram \u00b7 Version 1",
+      "tala": "Eka",
+      "pulsesPerCycle": 9,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s , r , g , m p d ||",
+        "r , g , m , p d n ||",
+        "g , m , p , d n S ||",
+        "S , n , d , p m g ||",
+        "n , d , p , m g r ||",
+        "d , p , m , g r s ||"
+      ],
+      "compactLiteralRows": [
+        "s,r,g,mpd",
+        "r,g,m,pdn",
+        "g,m,p,dnS",
+        "S,n,d,pmg",
+        "n,d,p,mgr",
+        "d,p,m,grs"
+      ],
+      "normalizedSlotRows": [
+        "s,r,g,mpd",
+        "r,g,m,pdn",
+        "g,m,p,dnS",
+        "S,n,d,pmg",
+        "n,d,p,mgr",
+        "d,p,m,grs"
+      ],
+      "rowGroups": [
+        9
+      ],
+      "rowCount": 6,
+      "firstSpeedPulses": 54,
+      "flags": [],
+      "version": 1
+    },
+    {
+      "family": "alankaram",
+      "number": 8,
+      "title": "Sankeerna Jati EKA TALAM Alankaram \u00b7 Version 2",
+      "tala": "Eka",
+      "pulsesPerCycle": 9,
+      "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
+      "sourceNotationRows": [
+        "s r , g m , p d n ||",
+        "r g , m p , d n S ||",
+        "S n , d p , m g r ||",
+        "n d , p m , g r s ||"
+      ],
+      "compactLiteralRows": [
+        "sr,gm,pdn",
+        "rg,mp,dnS",
+        "Sn,dp,mgr",
+        "nd,pm,grs"
+      ],
+      "normalizedSlotRows": [
+        "sr,gm,pdn",
+        "rg,mp,dnS",
+        "Sn,dp,mgr",
+        "nd,pm,grs"
+      ],
+      "rowGroups": [
+        9
+      ],
+      "rowCount": 4,
+      "firstSpeedPulses": 36,
+      "flags": [],
+      "version": 2
+    },
+    {
+      "family": "mandrasthayi",
+      "number": 1,
+      "title": "Mandhra Sthayi/Lower Sthayi Varisai 1",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceHTMLSHA256": "7f6bb027f2cb1325cf23d454169ef6071452a2f538cbf1464f1d040a04f7e0c3",
+      "sourceNotationRows": [
+        "S n d p | m g r s ||",
+        "s , , , | s , , , ||",
+        "g r s n. | s r | g m ||",
+        "s r g m | p d | n S ||"
+      ],
+      "compactLiteralRows": [
+        "Sndp|mgrs||",
+        "s,,,|s,,,||",
+        "grsn.|sr|gm||",
+        "srgm|pd|nS||"
+      ],
+      "normalizedSlotRows": [
+        "Sndpmgrs",
+        "s,,,s,,,",
+        "grsn.srgm",
+        "srgmpdnS"
+      ],
+      "normalizedTokenRows": [
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ],
+        [
+          "s",
+          ",",
+          ",",
+          ",",
+          "s",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m"
+        ],
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": null,
+      "pulsesPerCycle": 8,
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "sourceRaga": "Mayamalavagowla",
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "Lower-page playlist declaration",
+      "sourceBPM": 85,
+      "sourceBPMContext": "Lower-page playlist described as metronome85; not measured recording",
+      "flags": []
+    },
+    {
+      "family": "mandrasthayi",
+      "number": 2,
+      "title": "Mandhra Sthayi/Lower Sthayi Varisai 2",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceHTMLSHA256": "7f6bb027f2cb1325cf23d454169ef6071452a2f538cbf1464f1d040a04f7e0c3",
+      "sourceNotationRows": [
+        "S n d p | m g | r s ||",
+        "s , , , | s , , , ||",
+        "g r s n. | s s n. s ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s r g m ||",
+        "s r g m | p d n S ||"
+      ],
+      "compactLiteralRows": [
+        "Sndp|mg|rs||",
+        "s,,,|s,,,||",
+        "grsn.|ssn.s||",
+        "sn.sr|gmpm||",
+        "grsn.|srgm||",
+        "srgm|pdnS||"
+      ],
+      "normalizedSlotRows": [
+        "Sndpmgrs",
+        "s,,,s,,,",
+        "grsn.ssn.s",
+        "sn.srgmpm",
+        "grsn.srgm",
+        "srgmpdnS"
+      ],
+      "normalizedTokenRows": [
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ],
+        [
+          "s",
+          ",",
+          ",",
+          ",",
+          "s",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "s",
+          "n.",
+          "s"
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m"
+        ],
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "rowGroups": null,
+      "pulsesPerCycle": 8,
+      "rowCount": 6,
+      "firstSpeedPulses": 48,
+      "sourceRaga": "Mayamalavagowla",
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "Lower-page playlist declaration",
+      "sourceBPM": 85,
+      "sourceBPMContext": "Lower-page playlist described as metronome85; not measured recording",
+      "flags": []
+    },
+    {
+      "family": "mandrasthayi",
+      "number": 3,
+      "title": "Mandhra Sthayi/Lower Sthayi Varisai 3",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceHTMLSHA256": "7f6bb027f2cb1325cf23d454169ef6071452a2f538cbf1464f1d040a04f7e0c3",
+      "sourceNotationRows": [
+        "S n d p | m g r s ||",
+        "s , , , | s , , , ||",
+        "g r s n. | d. n. s n. ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s s n. s ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s r g m ||",
+        "s r g m | p d n S ||"
+      ],
+      "compactLiteralRows": [
+        "Sndp|mgrs||",
+        "s,,,|s,,,||",
+        "grsn.|d.n.sn.||",
+        "sn.sr|gmpm||",
+        "grsn.|ssn.s||",
+        "sn.sr|gmpm||",
+        "grsn.|srgm||",
+        "srgm|pdnS||"
+      ],
+      "normalizedSlotRows": [
+        "Sndpmgrs",
+        "s,,,s,,,",
+        "grsn.d.n.sn.",
+        "sn.srgmpm",
+        "grsn.ssn.s",
+        "sn.srgmpm",
+        "grsn.srgm",
+        "srgmpdnS"
+      ],
+      "normalizedTokenRows": [
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ],
+        [
+          "s",
+          ",",
+          ",",
+          ",",
+          "s",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "n.",
+          "s",
+          "n."
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "s",
+          "n.",
+          "s"
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m"
+        ],
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "rowGroups": [
+        4,
+        4
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 8,
+      "firstSpeedPulses": 64,
+      "sourceRaga": "Mayamalavagowla",
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "Lower-page playlist declaration",
+      "sourceBPM": 85,
+      "sourceBPMContext": "Lower-page playlist described as metronome85; not measured recording",
+      "flags": []
+    },
+    {
+      "family": "mandrasthayi",
+      "number": 4,
+      "title": "Mandhra Sthayi/Lower Sthayi Varisai 4",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceHTMLSHA256": "7f6bb027f2cb1325cf23d454169ef6071452a2f538cbf1464f1d040a04f7e0c3",
+      "sourceNotationRows": [
+        "S n d p | m g r s ||",
+        "s , , , | s , , , ||",
+        "g r s n. | d. p. d n. ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | d. n. s n. ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s s n. s ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s r g m ||",
+        "s r g m | p d n S ||"
+      ],
+      "compactLiteralRows": [
+        "Sndp|mgrs||",
+        "s,,,|s,,,||",
+        "grsn.|d.p.dn.||",
+        "sn.sr|gmpm||",
+        "grsn.|d.n.sn.||",
+        "sn.sr|gmpm||",
+        "grsn.|ssn.s||",
+        "sn.sr|gmpm||",
+        "grsn.|srgm||",
+        "srgm|pdnS||"
+      ],
+      "normalizedSlotRows": [
+        "Sndpmgrs",
+        "s,,,s,,,",
+        "grsn.d.p.dn.",
+        "sn.srgmpm",
+        "grsn.d.n.sn.",
+        "sn.srgmpm",
+        "grsn.ssn.s",
+        "sn.srgmpm",
+        "grsn.srgm",
+        "srgmpdnS"
+      ],
+      "normalizedTokenRows": [
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ],
+        [
+          "s",
+          ",",
+          ",",
+          ",",
+          "s",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "p.",
+          "d",
+          "n."
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "n.",
+          "s",
+          "n."
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "s",
+          "n.",
+          "s"
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m"
+        ],
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "rowGroups": [
+        4,
+        4
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 10,
+      "firstSpeedPulses": 80,
+      "sourceRaga": "Mayamalavagowla",
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "Lower-page playlist declaration",
+      "sourceBPM": 85,
+      "sourceBPMContext": "Lower-page playlist described as metronome85; not measured recording",
+      "flags": [
+        {
+          "row": 3,
+          "slot": 7,
+          "literal": "d",
+          "issue": "Middle d amid lower d./p./n. excursion; possible missing period. Literal retained."
+        }
+      ]
+    },
+    {
+      "family": "mandrasthayi",
+      "number": 5,
+      "title": "Mandhra Sthayi/Lower Sthayi Varisai 5",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/mandrasthayilower-varisai/",
+      "sourceHTMLSHA256": "7f6bb027f2cb1325cf23d454169ef6071452a2f538cbf1464f1d040a04f7e0c3",
+      "sourceNotationRows": [
+        "S n d p | m g r s ||",
+        "s , , , | s , , , ||",
+        "g r s n. | d. p. m. p. ||",
+        "d n. s r | g m p m ||",
+        "g r s n. | d. p. d n. ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | d. n. s n. ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s s n. s ||",
+        "s n. s r | g m p m ||",
+        "g r s n. | s r g m ||",
+        "s r g m | p d n S ||"
+      ],
+      "compactLiteralRows": [
+        "Sndp|mgrs||",
+        "s,,,|s,,,||",
+        "grsn.|d.p.m.p.||",
+        "dn.sr|gmpm||",
+        "grsn.|d.p.dn.||",
+        "sn.sr|gmpm||",
+        "grsn.|d.n.sn.||",
+        "sn.sr|gmpm||",
+        "grsn.|ssn.s||",
+        "sn.sr|gmpm||",
+        "grsn.|srgm||",
+        "srgm|pdnS||"
+      ],
+      "normalizedSlotRows": [
+        "Sndpmgrs",
+        "s,,,s,,,",
+        "grsn.d.p.m.p.",
+        "dn.srgmpm",
+        "grsn.d.p.dn.",
+        "sn.srgmpm",
+        "grsn.d.n.sn.",
+        "sn.srgmpm",
+        "grsn.ssn.s",
+        "sn.srgmpm",
+        "grsn.srgm",
+        "srgmpdnS"
+      ],
+      "normalizedTokenRows": [
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ],
+        [
+          "s",
+          ",",
+          ",",
+          ",",
+          "s",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "p.",
+          "m.",
+          "p."
+        ],
+        [
+          "d",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "p.",
+          "d",
+          "n."
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "d.",
+          "n.",
+          "s",
+          "n."
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "s",
+          "n.",
+          "s"
+        ],
+        [
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "m"
+        ],
+        [
+          "g",
+          "r",
+          "s",
+          "n.",
+          "s",
+          "r",
+          "g",
+          "m"
+        ],
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          4,
+          4
+        ]
+      ],
+      "rowGroups": [
+        4,
+        4
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 12,
+      "firstSpeedPulses": 96,
+      "sourceRaga": "Mayamalavagowla",
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "Lower-page playlist declaration",
+      "sourceBPM": 85,
+      "sourceBPMContext": "Lower-page playlist described as metronome85; not measured recording",
+      "flags": [
+        {
+          "row": 5,
+          "slot": 7,
+          "literal": "d",
+          "issue": "Middle d amid lower d./p./n. excursion; possible missing period. Literal retained."
+        },
+        {
+          "row": 4,
+          "slot": 1,
+          "literal": "d",
+          "issue": "Middle d starts row rather than s in analogous returns; possible source typo. Literal retained."
+        },
+        {
+          "row": 3,
+          "slot": 7,
+          "literal": "m.",
+          "issue": "Lower M1 (~185Hz atCsharp4) is below preferred Gsharp3\u2013Gsharp5 range. No folding/deletion."
+        }
+      ]
+    },
+    {
+      "family": "melsthayi",
+      "number": 1,
+      "title": "Melsthayi/Upper Sthayi Varisai 1",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceHTMLSHA256": "cd737d3f9389bd4461fb37c68a7632625c4af27c18934899d8a0fb5f2ee49c89",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S , , , | S , | , , ||",
+        "d n S R | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS||",
+        "S,,,|S,|,,||",
+        "dnSR|Sn|dp||",
+        "Sndp|mg|rs||"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "S,,,S,,,",
+        "dnSRSndp",
+        "Sndpmgrs"
+      ],
+      "normalizedTokenRows": [
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ],
+        [
+          "S",
+          ",",
+          ",",
+          ",",
+          "S",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p"
+        ],
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 4,
+      "firstSpeedPulses": 32,
+      "sourceRaga": null,
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "User/app foundation setting; not upper-page declaration",
+      "sourceBPM": null,
+      "sourceBPMContext": null,
+      "flags": []
+    },
+    {
+      "family": "melsthayi",
+      "number": 2,
+      "title": "Melsthayi/Upper Sthayi Varisai 2",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceHTMLSHA256": "cd737d3f9389bd4461fb37c68a7632625c4af27c18934899d8a0fb5f2ee49c89",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S , , , | S , | , , ||",
+        "d n S R | S S | R S ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS||",
+        "S,,,|S,|,,||",
+        "dnSR|SS|RS||",
+        "SRSn|dp|mp||",
+        "dnSR|Sn|dp||",
+        "Sndp|mg|rs||"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "S,,,S,,,",
+        "dnSRSSRS",
+        "SRSndpmp",
+        "dnSRSndp",
+        "Sndpmgrs"
+      ],
+      "normalizedTokenRows": [
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ],
+        [
+          "S",
+          ",",
+          ",",
+          ",",
+          "S",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "S",
+          "R",
+          "S"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p"
+        ],
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 6,
+      "firstSpeedPulses": 48,
+      "sourceRaga": null,
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "User/app foundation setting; not upper-page declaration",
+      "sourceBPM": null,
+      "sourceBPMContext": null,
+      "flags": []
+    },
+    {
+      "family": "melsthayi",
+      "number": 3,
+      "title": "Melsthayi/Upper Sthayi Varisai 3",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceHTMLSHA256": "cd737d3f9389bd4461fb37c68a7632625c4af27c18934899d8a0fb5f2ee49c89",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S , , , | S , | , , ||",
+        "d n S R | G R | S R ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S S | R S ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS||",
+        "S,,,|S,|,,||",
+        "dnSR|GR|SR||",
+        "SRSn|dp|mp||",
+        "dnSR|SS|RS||",
+        "SRSn|dp|mp||",
+        "dnSR|Sn|dp||",
+        "Sndp|mg|rs||"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "S,,,S,,,",
+        "dnSRGRSR",
+        "SRSndpmp",
+        "dnSRSSRS",
+        "SRSndpmp",
+        "dnSRSndp",
+        "Sndpmgrs"
+      ],
+      "normalizedTokenRows": [
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ],
+        [
+          "S",
+          ",",
+          ",",
+          ",",
+          "S",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "R",
+          "S",
+          "R"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "S",
+          "R",
+          "S"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p"
+        ],
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 8,
+      "firstSpeedPulses": 64,
+      "sourceRaga": null,
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "User/app foundation setting; not upper-page declaration",
+      "sourceBPM": null,
+      "sourceBPMContext": null,
+      "flags": []
+    },
+    {
+      "family": "melsthayi",
+      "number": 4,
+      "title": "Melsthayi/Upper Sthayi Varisai 4",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceHTMLSHA256": "cd737d3f9389bd4461fb37c68a7632625c4af27c18934899d8a0fb5f2ee49c89",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S , , , | S , | , , ||",
+        "d n S R | G M | G R ||",
+        "S R S n | d p | m p ||",
+        "d n S R | G R | S R ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S S | R S ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S n | d p ||",
+        "S n d p | m g | r s |"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS||",
+        "S,,,|S,|,,||",
+        "dnSR|GM|GR||",
+        "SRSn|dp|mp||",
+        "dnSR|GR|SR||",
+        "SRSn|dp|mp||",
+        "dnSR|SS|RS||",
+        "SRSn|dp|mp||",
+        "dnSR|Sn|dp||",
+        "Sndp|mg|rs|"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "S,,,S,,,",
+        "dnSRGMGR",
+        "SRSndpmp",
+        "dnSRGRSR",
+        "SRSndpmp",
+        "dnSRSSRS",
+        "SRSndpmp",
+        "dnSRSndp",
+        "Sndpmgrs"
+      ],
+      "normalizedTokenRows": [
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ],
+        [
+          "S",
+          ",",
+          ",",
+          ",",
+          "S",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "M",
+          "G",
+          "R"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "R",
+          "S",
+          "R"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "S",
+          "R",
+          "S"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p"
+        ],
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 10,
+      "firstSpeedPulses": 80,
+      "sourceRaga": null,
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "User/app foundation setting; not upper-page declaration",
+      "sourceBPM": null,
+      "sourceBPMContext": null,
+      "flags": [
+        {
+          "row": 10,
+          "issue": "Source final row ends single| instead||;8slots intact. Terminator retained."
+        }
+      ]
+    },
+    {
+      "family": "melsthayi",
+      "number": 5,
+      "title": "Melsthayi/Upper Sthayi Varisai 5",
+      "sourceCredit": "Carnatic Circle, https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceURL": "https://carnatic-circle.com/carnatic-lessonsnotes/varisais/melsthayiupper-sthayi-varisai/",
+      "sourceHTMLSHA256": "cd737d3f9389bd4461fb37c68a7632625c4af27c18934899d8a0fb5f2ee49c89",
+      "sourceNotationRows": [
+        "s r g m | p d | n S ||",
+        "S , , , | S , | , , ||",
+        "d n S R | G M | P M ||",
+        "G R S n | d p | m p ||",
+        "d n S R | G M | G R ||",
+        "S R S n | d p | m p ||",
+        "d n S R | G R | S R ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S S | R S ||",
+        "S R S n | d p | m p ||",
+        "d n S R | S n | d p ||",
+        "S n d p | m g | r s ||"
+      ],
+      "compactLiteralRows": [
+        "srgm|pd|nS||",
+        "S,,,|S,|,,||",
+        "dnSR|GM|PM||",
+        "GRSn|dp|mp||",
+        "dnSR|GM|GR||",
+        "SRSn|dp|mp||",
+        "dnSR|GR|SR||",
+        "SRSn|dp|mp||",
+        "dnSR|SS|RS||",
+        "SRSn|dp|mp||",
+        "dnSR|Sn|dp||",
+        "Sndp|mg|rs||"
+      ],
+      "normalizedSlotRows": [
+        "srgmpdnS",
+        "S,,,S,,,",
+        "dnSRGMPM",
+        "GRSndpmp",
+        "dnSRGMGR",
+        "SRSndpmp",
+        "dnSRGRSR",
+        "SRSndpmp",
+        "dnSRSSRS",
+        "SRSndpmp",
+        "dnSRSndp",
+        "Sndpmgrs"
+      ],
+      "normalizedTokenRows": [
+        [
+          "s",
+          "r",
+          "g",
+          "m",
+          "p",
+          "d",
+          "n",
+          "S"
+        ],
+        [
+          "S",
+          ",",
+          ",",
+          ",",
+          "S",
+          ",",
+          ",",
+          ","
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "M",
+          "P",
+          "M"
+        ],
+        [
+          "G",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "M",
+          "G",
+          "R"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "G",
+          "R",
+          "S",
+          "R"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "S",
+          "R",
+          "S"
+        ],
+        [
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "p"
+        ],
+        [
+          "d",
+          "n",
+          "S",
+          "R",
+          "S",
+          "n",
+          "d",
+          "p"
+        ],
+        [
+          "S",
+          "n",
+          "d",
+          "p",
+          "m",
+          "g",
+          "r",
+          "s"
+        ]
+      ],
+      "sourceBarGroups": [
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ],
+        [
+          4,
+          2,
+          2
+        ]
+      ],
+      "rowGroups": [
+        4,
+        2,
+        2
+      ],
+      "pulsesPerCycle": 8,
+      "rowCount": 12,
+      "firstSpeedPulses": 96,
+      "sourceRaga": null,
+      "appFoundationRaga": "Mayamalavagowla",
+      "ragaBasis": "User/app foundation setting; not upper-page declaration",
+      "sourceBPM": null,
+      "sourceBPMContext": null,
+      "flags": [
+        {
+          "row": 3,
+          "slot": 7,
+          "literal": "P",
+          "issue": "Upper Pa (~1108.73Hz atCsharp4) exceeds preferred Gsharp5. No folding/deletion."
+        }
+      ]
+    }
+  ]
+}
