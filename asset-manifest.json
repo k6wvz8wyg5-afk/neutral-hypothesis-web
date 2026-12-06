@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "313e4c38c782dc59",
-  "totalBytes": 31740600,
+  "version": "0ff3cde1d85a62bf",
+  "totalBytes": 31782100,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -80,8 +80,8 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 78144,
-      "sha256": "2635553296f3d330eb33244767eaf69afaa9d2ab674926b9a919de954f6f93f6"
+      "bytes": 82978,
+      "sha256": "ee01bca9420cc146d636f12ab1d20f9bf90a368a805e27018d50e76ef1509f8b"
     },
     {
       "url": "js/audio.js",
@@ -100,13 +100,18 @@
     },
     {
       "url": "js/music.js",
-      "bytes": 46755,
-      "sha256": "72d838f94afff913790fd9decaae6769cf20c4bf5ec34891c18d0dd3d5e428c8"
+      "bytes": 46849,
+      "sha256": "fcd9d4ccc9dabdee30a1eb808be9dd8b3060a5865628942f967d019f6bbad4b9"
     },
     {
       "url": "js/native-backup.js",
       "bytes": 35181,
       "sha256": "df850744f1a26c88db9c6fe4a52a48560d6aa6d68fec32b47d94984bdb12a8eb"
+    },
+    {
+      "url": "js/notes-bundle.js",
+      "bytes": 4024,
+      "sha256": "d81de3b628a73b796d62d69f8e1f47537e6ce035f0297b65932200b63214e838"
     },
     {
       "url": "js/ocr.js",
@@ -120,13 +125,23 @@
     },
     {
       "url": "js/shared-pdf.js",
-      "bytes": 1417,
-      "sha256": "8f136a998b9a076c957d77d04a08956373dea339aad0803ec35f735611ff1147"
+      "bytes": 1416,
+      "sha256": "e52358988bbdbc20fabe8b6258acf1a2b9ef4d78c1134da27a09f7c0617cee39"
+    },
+    {
+      "url": "js/source-studies.js",
+      "bytes": 8456,
+      "sha256": "b745ee176ef42ef70d91c5fd729594116d5ba44fe72d3fc1dbc5b8c3200e1fb5"
     },
     {
       "url": "js/storage.js",
-      "bytes": 45361,
-      "sha256": "ac1309edc9eed6937244ace77be7593953913b18a59c57a0cc9f738b7edda55a"
+      "bytes": 54032,
+      "sha256": "fcc8cd02b715019ba52709cfca59c13b5af760a83f214c47898b6c81d8bb5678"
+    },
+    {
+      "url": "js/zip.js",
+      "bytes": 15422,
+      "sha256": "ed46ed3c2f1a2af398d8c14097ce2921f2cc198f5c13122545c65c318ee774f0"
     },
     {
       "url": "manifest.webmanifest",

@@ -61,7 +61,7 @@ export function findProfile(name, catalog = []) {
   const text = String(name).trim();
   const numeric = text.match(/^(?:(?:melakarta|melakartha|mela)[\s:#-]*)?(\d{1,2})$/i);
   if (numeric) return catalog.find(p => p.melakarta === Number(numeric[1])) ?? null;
-  const annotation = text.match(/\s*\((?:melakarta|melakartha|mela)[\s:#-]*(\d{1,2})\)\s*$/i);
+  const annotation = text.match(/\s*\((?:(?:melakarta|melakartha|mela)[\s:#-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s+(?:melakarta|melakartha|mela)(?:\s+janyam?)?)\)\s*$/i);
   const base = annotation ? text.slice(0, annotation.index) : text;
   let match = catalog.find(p => key(p.name) === key(base) || (p.aliases ?? []).some(a => key(a) === key(base))) ?? null;
   if (!match && /\([^()]+\)$/.test(base)) {
@@ -71,7 +71,7 @@ export function findProfile(name, catalog = []) {
     if (outside && outside === inside) match = outside;
   }
   if (match && annotation) {
-    const parent = catalog.find(p => p.melakarta === Number(annotation[1]));
+    const parent = catalog.find(p => p.melakarta === Number(annotation[1] ?? annotation[2]));
     if (!parent || (match.melakarta ? match.melakarta !== parent.melakarta : !match.swaras.every(n => parent.swaras.some(p => p.name === n.name)))) return null;
   }
   return match;

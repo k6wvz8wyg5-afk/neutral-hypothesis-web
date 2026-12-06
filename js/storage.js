@@ -1,12 +1,12 @@
 /* Browser-local library. Writes resolve only after their complete transaction commits. */
 export const STORAGE_LIMITS = Object.freeze({
-  fileBytes: 16 * 1024 * 1024, batchBytes: 32 * 1024 * 1024, filesPerBatch: 20,
-  backupBytes: 64 * 1024 * 1024, lessonBytes: 4 * 1024 * 1024,
+  fileBytes: 96 * 1024 * 1024, batchBytes: 256 * 1024 * 1024, filesPerBatch: 20,
+  backupBytes: 64 * 1024 * 1024, archiveBytes: 288 * 1024 * 1024, archiveMetadataBytes: 20 * 1024 * 1024, lessonBytes: 4 * 1024 * 1024,
   historyBytes: 8 * 1024 * 1024, metadataBytes: 16 * 1024 * 1024,
   totalFiles: 2000, totalLessons: 1000, totalHistories: 10000,
   recordJSONNodes: 1_000_000, backupJSONNodes: 8_500_000, backupJSONDepth: 130,
 });
-const encoder = new TextEncoder(), FORMAT = 'NeutralHypothesisOfflineWebBackup', DB_VERSION = 2;
+const encoder = new TextEncoder(), FORMAT = 'NeutralHypothesisOfflineWebBackup', ARCHIVE_FORMAT = 'NeutralHypothesisOfflineWebArchiveBackup', DB_VERSION = 2;
 const ACTIVITIES = new Set(['varisai', 'song', 'alapana', 'kalpanaSwara']);
 const FILE_KEYS = new Set(['fileID', 'nativeFileID', 'nativeMetadataFileID', 'sourceFileID', 'recordingFileID', 'assetFileID', 'audioFileID', 'derivedFromFileID', 'derivedAudioFileID']);
 const FILE_ARRAY_KEYS = new Set(['fileIDs', 'sourceFileIDs', 'recordingFileIDs']);
@@ -124,10 +124,13 @@ export function validateLesson(lesson) {
 }
 export function validateFileRecord(file) {
   fail(plain(file) && validID(file.id) && validID(file.lessonID) && typeof file.originalName === 'string' && file.originalName && file.originalName.length <= 1024 && !/[\u0000-\u001f]/u.test(file.originalName), 'Invalid backup source metadata.');
-  fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), 'Invalid source size/type/checksum; this version supports 16 MiB per file.');
+  fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), 'Invalid source size/type/checksum; this version supports 96 MiB per file.');
   if (file.originalNames !== undefined) fail(Array.isArray(file.originalNames) && file.originalNames.length <= 100 && file.originalNames.every(n => typeof n === 'string' && n.length > 0 && n.length <= 1024 && !/[\u0000-\u001f]/u.test(n)), 'Invalid backup source aliases.');
+  if (file.sourceRelativePath !== undefined) fail(validSourceRelativePath(file.sourceRelativePath), 'Invalid original note source path.');
+  if (file.sourceRelativePaths !== undefined) fail(Array.isArray(file.sourceRelativePaths) && file.sourceRelativePaths.length <= 100 && file.sourceRelativePaths.every(validSourceRelativePath), 'Invalid original note source paths.');
   return file;
 }
+function validSourceRelativePath(path) { return typeof path === 'string' && path.length > 0 && path.length <= 2048 && !/[\u0000-\u001f]/u.test(path) && !path.startsWith('/') && !path.includes('\\') && path.split('/').every(part => part && part !== '.' && part !== '..'); }
 function fileMetadata(file) { const { blob, ...metadata } = file; return cloneJSON(metadata); }
 function validateHistory(history) {
   fail(plain(history) && validID(history.id) && validID(history.lessonID), 'Invalid preparation history identity.');
@@ -276,11 +279,67 @@ export function validateImportPlanShape(plan) {
     walkReferences(materialized, (id, key, descriptorHash) => { const target = byFile.get(id); fail(target, 'A historical snapshot references source material absent from this import.'); if (descriptorHash !== undefined) fail(target.role === 'preservedNativeMetadata' && target.sha256 === descriptorHash, 'Invalid historical native metadata descriptor.'); });
     metadata += encoder.encode(canonicalJSON(history)).length;
   }
-  fail(total <= STORAGE_LIMITS.batchBytes, 'Library media exceeds the 32 MiB mobile-library limit. Current library is unchanged.');
+  fail(total <= STORAGE_LIMITS.batchBytes, 'Library media exceeds the 256 MiB library limit. Current library is unchanged.');
   fail(metadata <= STORAGE_LIMITS.metadataBytes, 'Library metadata/history exceeds the 16 MiB mobile-library limit. Current library is unchanged.');
   // Mirrors final backup structure, including the digest field, before writes.
   canonicalBackupJSON({ format: FORMAT, version: 2, createdAt: '', lessons, histories, files: files.map(source => ({ ...fileMetadata(source), base64: '' })), manifestSHA256: '' });
   return { lessons, files, histories };
+}
+// Binary archive backup keeps media as Blobs instead of embedding large Base64 strings.
+// Source SHA-256 still reads one bounded file at a time; ZIP I/O never needs the whole archive buffer.
+export async function buildArchiveBackup(plan, options = {}) {
+  const checked = validateImportPlanShape(plan);
+  const sources = [...checked.files].sort((a, b) => a.id.localeCompare(b.id));
+  const files = [], entries = [];
+  let mediaBytes = 0;
+  for (let index = 0; index < sources.length; index++) {
+    const source = sources[index];
+    fail(await sha256(source.blob) === source.sha256, 'Stored source integrity failed: ' + source.originalName + '. No archive backup was returned.');
+    const archivePath = 'media/' + String(index).padStart(6, '0') + '.bin';
+    const metadata = fileMetadata(source);
+    fail(!Object.hasOwn(metadata, 'base64') && !Object.hasOwn(metadata, 'archivePath'), 'Stored source uses a reserved archive field. No backup was returned.');
+    files.push({ ...metadata, archivePath });
+    entries.push({ name: archivePath, blob: source.blob });
+    mediaBytes += source.bytes;
+  }
+  const createdAt = options.createdAt ?? new Date().toISOString();
+  fail(typeof createdAt === 'string' && createdAt.length <= 200, 'Invalid archive creation date.');
+  const payload = { format: ARCHIVE_FORMAT, version: 1, createdAt, lessons: [...checked.lessons].sort((a, b) => a.id.localeCompare(b.id)), histories: [...checked.histories].sort((a, b) => a.id.localeCompare(b.id)), files };
+  const canonical = canonicalBackupJSON(payload);
+  const backup = { ...payload, manifestSHA256: await sha256(canonical) };
+  const metadataBytes = encoder.encode(JSON.stringify(backup));
+  fail(metadataBytes.length <= STORAGE_LIMITS.archiveMetadataBytes, 'Archive metadata exceeds its 20 MiB limit. No incomplete backup was returned.');
+  entries.unshift({ name: 'library.json', blob: new Blob([metadataBytes], { type: 'application/json' }) });
+  const { writeZip } = await import('./zip.js');
+  const blob = await writeZip(entries, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 });
+  fail(blob instanceof Blob && blob.size <= STORAGE_LIMITS.archiveBytes, 'Archive backup exceeds its supported size. No incomplete backup was returned.');
+  return { backup, blob, summary: { lessonCount: checked.lessons.length, fileCount: sources.length, historyCount: checked.histories.length, mediaBytes }, verification: { sourceHashesChecked: sources.length, manifestSHA256: backup.manifestSHA256, archiveBytes: blob.size, scope: 'Bounded source hashes and exact archive construction; filesystem save and physical-device restore are separate.' } };
+}
+export async function decodeArchiveBackup(input) {
+  fail(input instanceof Blob && input.size <= STORAGE_LIMITS.archiveBytes, 'Archive backup exceeds the 288 MiB limit or is unreadable. Current library is unchanged.');
+  const { readZip } = await import('./zip.js');
+  const entries = await readZip(input, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 });
+  const byName = new Map(entries.map(entry => [entry.name, entry.blob]));
+  fail(byName.size === entries.length && byName.has('library.json'), 'Archive backup has duplicate or missing metadata. Current library is unchanged.');
+  const metadata = byName.get('library.json');
+  fail(metadata instanceof Blob && metadata.size <= STORAGE_LIMITS.archiveMetadataBytes, 'Archive metadata exceeds the 20 MiB limit. Current library is unchanged.');
+  let backup;
+  try { backup = JSON.parse(await metadata.text()); } catch { throw new Error('Archive metadata is not valid JSON. Current library is unchanged.'); }
+  fail(plain(backup) && backup.format === ARCHIVE_FORMAT && backup.version === 1 && typeof backup.createdAt === 'string' && backup.createdAt.length <= 200 && Array.isArray(backup.lessons) && Array.isArray(backup.histories) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed archive backup. Current library is unchanged.');
+  const { manifestSHA256, ...payload } = backup;
+  fail(await sha256(canonicalBackupJSON(payload)) === manifestSHA256, 'Archive manifest checksum failed. Current library is unchanged.');
+  const names = new Set(['library.json']), files = [];
+  for (const source of backup.files) {
+    fail(plain(source) && !Object.hasOwn(source, 'base64') && typeof source.archivePath === 'string' && /^media\/[0-9]{6}\.bin$/.test(source.archivePath) && !names.has(source.archivePath), 'Invalid or repeated archive source path. Current library is unchanged.');
+    names.add(source.archivePath);
+    const { archivePath, ...record } = source;
+    validateFileRecord(record);
+    const blob = byName.get(archivePath);
+    fail(blob instanceof Blob && blob.size === record.bytes && await sha256(blob) === record.sha256, 'Archive source checksum/size failed: ' + record.originalName + '. Current library is unchanged.');
+    files.push({ ...record, blob: blob.slice(0, blob.size, record.type) });
+  }
+  fail(names.size === byName.size && [...byName.keys()].every(name => names.has(name)), 'Archive contains unreferenced or missing members. Current library is unchanged.');
+  return { backup, plan: validateImportPlanShape({ lessons: backup.lessons, files, histories: backup.histories }) };
 }
 function request(req) { return new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error || new Error('Storage request failed.')); }); }
 function completed(tx) { const done = new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error || new Error('Library transaction aborted; no partial changes were saved.')); tx.onerror = () => {}; }); done.catch(() => {}); return done; }
@@ -311,9 +370,15 @@ async function prepareFiles(lessonID, inputs) {
   let total = 0; const prepared = [];
   for (const input of inputs) {
     const blob = input instanceof Blob ? input : input?.blob; fail(blob instanceof Blob, 'A source file could not be read. No files were added.'); total += blob.size;
-    fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, 'Source files must be at most 16 MiB each and 32 MiB per library. No files were added.');
+    fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, 'Source files must be at most 96 MiB each and 256 MiB per library. No files were added.');
     const originalName = input.name || input.originalName || 'Untitled source';
-    const record = { id: crypto.randomUUID(), lessonID, originalName, originalNames: [originalName], type: blob.type || input.type || '', bytes: blob.size, sha256: await sha256(blob), addedAt: new Date().toISOString(), blob };
+    fail(input.originalNames === undefined || Array.isArray(input.originalNames), 'Invalid source aliases.');
+    fail(input.sourceRelativePaths === undefined || Array.isArray(input.sourceRelativePaths), 'Invalid original note source paths.');
+    const originalNames = [...new Set([originalName, ...(input.originalNames ?? [])])];
+    const record = { id: crypto.randomUUID(), lessonID, originalName, originalNames, type: blob.type || input.type || '', bytes: blob.size, sha256: await sha256(blob), addedAt: new Date().toISOString(), blob };
+    if (input.sourceRelativePath !== undefined) record.sourceRelativePath = input.sourceRelativePath;
+    if (input.sourceRelativePaths !== undefined) record.sourceRelativePaths = [...input.sourceRelativePaths];
+    if (input.role !== undefined) { fail(typeof input.role === 'string' && input.role.length <= 100, 'Invalid source role.'); record.role = input.role; }
     validateFileRecord(record); prepared.push(record);
   }
   return prepared;
@@ -323,8 +388,11 @@ async function putSources(tx, lessonID, prepared) {
   for (const source of prepared) {
     const identical = existing.find(f => f.sha256 === source.sha256 && f.bytes === source.bytes);
     if (identical) {
-      const names = [...new Set([...(identical.originalNames || [identical.originalName]), source.originalName])]; fail(names.length <= 100, 'Too many names for identical source material. No files were added.');
-      identical.originalNames = names; await request(store.put(identical)); results.push({ ...fileMetadata(identical), reused: true });
+      const names = [...new Set([...(identical.originalNames || [identical.originalName]), ...(source.originalNames || [source.originalName])])]; fail(names.length <= 100, 'Too many names for identical source material. No files were added.');
+      identical.originalNames = names;
+      const paths = [...new Set([...(identical.sourceRelativePaths || []), ...(source.sourceRelativePaths || []), identical.sourceRelativePath, source.sourceRelativePath].filter(Boolean))];
+      if (paths.length) { identical.sourceRelativePath ||= paths[0]; identical.sourceRelativePaths = paths; }
+      validateFileRecord(identical); await request(store.put(identical)); results.push({ ...fileMetadata(identical), reused: true });
     } else { await request(store.put(source)); existing.push(source); results.push({ ...fileMetadata(source), reused: false }); }
   }
   return results;
@@ -332,7 +400,7 @@ async function putSources(tx, lessonID, prepared) {
 async function checkBudget(tx) {
   const [lessons, files, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll())));
   fail(lessons.length <= STORAGE_LIMITS.totalLessons && files.length <= STORAGE_LIMITS.totalFiles && histories.length <= STORAGE_LIMITS.totalHistories, 'Local library exceeds its lesson/source/history count limit. No changes were saved.');
-  fail(files.reduce((total, f) => total + f.bytes, 0) <= STORAGE_LIMITS.batchBytes, 'Local library exceeds the 32 MiB source limit. No changes were saved.');
+  fail(files.reduce((total, f) => total + f.bytes, 0) <= STORAGE_LIMITS.batchBytes, 'Local library exceeds the 256 MiB source limit. No changes were saved.');
   let total = 0;
   for (const record of [...lessons, ...histories, ...files.map(fileMetadata)]) { total += encoder.encode(canonicalJSON(record)).length; fail(total <= STORAGE_LIMITS.metadataBytes, 'Local metadata/history exceeds the 16 MiB limit. No changes were saved; existing material is retained.'); }
   // Validate the combined result, including remapped references, before committing it.
@@ -452,7 +520,7 @@ export async function openStore(options = {}) {
     fail(await sha256(canonical) === manifestSHA256, 'Backup manifest checksum failed. Current library is unchanged.');
     const files = []; let total = 0;
     for (const source of backup.files) {
-      validateFileRecord(source); total += source.bytes; fail(total <= STORAGE_LIMITS.batchBytes, 'Backup media exceeds the 32 MiB mobile-library limit. Current library is unchanged.');
+      validateFileRecord(source); total += source.bytes; fail(total <= STORAGE_LIMITS.batchBytes, 'Backup media exceeds the 256 MiB library limit. Current library is unchanged.');
       const bytes = unbase64(source.base64, source.bytes); fail(await sha256(bytes) === source.sha256, 'Backup source checksum failed: ' + source.originalName + '. Current library is unchanged.');
       const { base64: ignored, ...metadata } = source; files.push({ ...metadata, blob: new Blob([bytes], { type: source.type }) });
     }
@@ -462,12 +530,19 @@ export async function openStore(options = {}) {
     const tx = transaction(db, ['lessons', 'files', 'history'], 'readonly'), done = completed(tx);
     const [lessons, records, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll()))); await done;
     const checked = validateImportPlanShape({ lessons, files: records, histories });
+    // Base64 adds only ASCII characters, so empty-media metadata plus encoded
+    // lengths gives the exact final JSON size before allocating media strings.
+    const createdAt = new Date().toISOString();
+    const estimatedMedia = checked.files.reduce((sum, source) => sum + Math.ceil(source.bytes / 3) * 4, 0);
+    const emptyEnvelope = { format: FORMAT, version: 2, createdAt, lessons: checked.lessons, histories: checked.histories, files: checked.files.map(source => ({ ...fileMetadata(source), base64: '' })), manifestSHA256: '0'.repeat(64) };
+    const estimatedMetadata = encoder.encode(canonicalBackupJSON(emptyEnvelope)).length;
+    if (estimatedMedia + estimatedMetadata > STORAGE_LIMITS.backupBytes) { const error = new Error('This library is too large for a 64 MiB JSON backup. Use the binary archive backup; no incomplete backup was returned.'); error.code = 'legacy-json-too-large'; throw error; }
     const files = [];
     for (const source of checked.files.sort((a, b) => a.id.localeCompare(b.id))) {
       fail(await sha256(source.blob) === source.sha256, 'Stored source integrity failed: ' + source.originalName + '. No backup was returned.');
       files.push({ ...fileMetadata(source), base64: base64(new Uint8Array(await source.blob.arrayBuffer())) });
     }
-    const payload = { format: FORMAT, version: 2, createdAt: new Date().toISOString(), lessons: checked.lessons.sort((a, b) => a.id.localeCompare(b.id)), histories: checked.histories.sort((a, b) => a.id.localeCompare(b.id)), files };
+    const payload = { format: FORMAT, version: 2, createdAt, lessons: checked.lessons.sort((a, b) => a.id.localeCompare(b.id)), histories: checked.histories.sort((a, b) => a.id.localeCompare(b.id)), files };
     const backup = { ...payload, manifestSHA256: await sha256(canonicalBackupJSON(payload)) };
     assertBackupEncodedSize(backup);
     return backup;
@@ -503,6 +578,13 @@ export async function openStore(options = {}) {
       let granted = false, estimate = null; const available = Boolean(globalThis.navigator?.storage);
       if (available) { try { granted = Boolean(await navigator.storage.persisted?.()); if (!granted && navigator.storage.persist) granted = Boolean(await navigator.storage.persist()); } catch {} try { estimate = await navigator.storage.estimate?.() || null; } catch {} }
       return { available, granted, estimate, note: 'Browser storage can still be cleared. Keep independent backups.' };
+    },
+    async previewArchiveBackup(input) { return decodeArchiveBackup(input); },
+    async importArchiveBackup(input) { return commitPlan((await decodeArchiveBackup(input)).plan); },
+    async exportArchiveBackupBlob() {
+      const tx = transaction(db, ['lessons', 'files', 'history'], 'readonly'), done = completed(tx);
+      const [lessons, files, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll()))); await done;
+      return buildArchiveBackup({ lessons, files, histories });
     },
     async exportBackup() { return (await api.exportBackupBlob()).backup; },
     async exportBackupBlob() {
