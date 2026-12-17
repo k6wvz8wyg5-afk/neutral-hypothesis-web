@@ -1,6 +1,13 @@
-import {readZip} from './zip.js';
+import {readZip,MAX_ARCHIVE_BYTES,MAX_EXTRACTED_BYTES,formatBytes} from './zip.js';
 import {STORAGE_LIMITS} from './storage.js';
 import {decodeSourceText} from './import.js';
+// Note-import budget, separate from the offline-library quota (STORAGE_LIMITS.batchBytes, 256 MiB, which limits the originals kept offline).
+// zipBytes: largest picked ZIP file. extractedBytes: largest total of its entries. Both 512 MiB (536,870,912 bytes).
+// Per-file limit (STORAGE_LIMITS.fileBytes, 96 MiB) is unchanged.
+export const NOTE_IMPORT_LIMITS=Object.freeze({zipBytes:MAX_ARCHIVE_BYTES,extractedBytes:MAX_EXTRACTED_BYTES});
+// Display strings are generated from the same constants that the parser enforces.
+export const NOTE_LIMIT_TEXT=Object.freeze({zipCeiling:formatBytes(NOTE_IMPORT_LIMITS.zipBytes),extractedTotal:formatBytes(NOTE_IMPORT_LIMITS.extractedBytes),perFile:formatBytes(STORAGE_LIMITS.fileBytes),libraryQuota:formatBytes(STORAGE_LIMITS.batchBytes)});
+export const NOTE_LIMIT_NOTICE=` The source ZIP limits are ${NOTE_LIMIT_TEXT.zipCeiling} for the ZIP file and ${NOTE_LIMIT_TEXT.extractedTotal} of extracted entries in total, with ${NOTE_LIMIT_TEXT.perFile} per file. They are separate from the ${NOTE_LIMIT_TEXT.libraryQuota} offline-library quota, and choosing fewer offline copies cannot bypass them. Nothing was imported.`;
 
 const mime=name=>({pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',heic:'image/heic',gif:'image/gif',avif:'image/avif',mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',caf:'audio/x-caf',aac:'audio/aac',ogg:'audio/ogg',webm:'video/webm',mp4:'video/mp4',md:'text/markdown',txt:'text/plain',text:'text/plain'})[name.split('.').pop().toLowerCase()]||'application/octet-stream';
 function linkedPath(markdownPath,target){
@@ -64,7 +71,7 @@ export async function parseNoteEntries(entries){
   }
   let total=0;
   const files=meaningful.map(entry=>{
-    total+=entry.blob.size;if(entry.blob.size>STORAGE_LIMITS.fileBytes||total>STORAGE_LIMITS.batchBytes)throw new Error('This note exceeds the supported source-storage size; nothing has been imported.');
+    total+=entry.blob.size;if(entry.blob.size>STORAGE_LIMITS.fileBytes||total>NOTE_IMPORT_LIMITS.extractedBytes)throw new Error('This note exceeds the supported source-storage size; nothing has been imported.');
     const original=entry.name.split('/').pop(),label=labels.get(entry.name),extension=original.includes('.')?'.'+original.split('.').pop():'';
     let name=label?label.replace(/[\/\\\u0000-\u001f]/g,'_'):original;
     if(label&&extension&&!name.toLowerCase().endsWith(extension.toLowerCase()))name+=extension;
@@ -76,7 +83,7 @@ export async function parseNoteEntries(entries){
   return {title,originalText,files,summary:{fileCount:files.length,attachmentCount:files.length-1,mediaBytes:total,referencedAttachments:references.length},sourceMarkdownPath:markdown.name,excludedMetadata,issues:excludedMetadata.length?['Recognized OS metadata excluded from the offline file list (retained in your original ZIP): '+excludedMetadata.join(', ')]:[]};
 }
 export async function readNotesBundle(blob){
-  const entries=await readZip(blob,{maxFileBytes:STORAGE_LIMITS.fileBytes,maxTotalBytes:STORAGE_LIMITS.batchBytes,maxEntries:2000});
+  const entries=await readZip(blob,{maxFileBytes:STORAGE_LIMITS.fileBytes,maxTotalBytes:NOTE_IMPORT_LIMITS.extractedBytes,maxArchiveBytes:NOTE_IMPORT_LIMITS.zipBytes,maxEntries:2000});
   return parseNoteEntries(entries);
 }
 // Textareas normalize line endings. Preserve the original spelling when the

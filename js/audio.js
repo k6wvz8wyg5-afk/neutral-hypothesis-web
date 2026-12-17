@@ -45,10 +45,20 @@ export function makeTimeline(phrase, settings) {
   return { notes: timeline, duration: cursor };
 }
 
+// One decision for the Listen/Stop control. Whole-song activity is the sequencer state (running, loading the next phrase, or paused), not the phrase player state, which is 'stopped' between phrases.
+// Listen during an active whole song stops the song and never starts a single phrase.
+export function listenAction(player) {
+  if (player.sequenceStatus !== 'idle') return 'stop-whole-song';
+  return player.state === 'playing' ? 'stop-phrase' : 'play-phrase';
+}
+// A second Play activation within this window after a whole-song start is the same double click, not a Stop request.
+export const REPEAT_ACTIVATION_MS = 400;
+export function isRepeatActivation(startedAt, now) { return startedAt !== null && startedAt !== undefined && now - startedAt < REPEAT_ACTIVATION_MS; }
+
 export class ClarinetPlayer extends EventTarget {
   constructor() {
     super(); this.context = null; this.samples = null; this.loading = null;
-    this.voices = []; this.timer = null; this.progressTimer = null; this.generation = 0; this.state = 'stopped';
+    this.voices = []; this.timer = null; this.progressTimer = null; this.generation = 0; this.state = 'stopped'; this.finish = null; this.sequence = null; this.runEnd = null;
   }
   emit(type, detail = {}) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   async unlock() {
@@ -85,13 +95,66 @@ export class ClarinetPlayer extends EventTarget {
     try { await this.loading; } finally { this.loading = null; }
   }
   async play(phrase, settings = {}) {
-    this.stop(); const token = this.generation;
+    this.stop();
+    const run = await this._beginPhrase(phrase, settings);
+    return run?.timeline;
+  }
+  // Resolves 'ended' at the natural end of the phrase, or 'stopped' when stop, pause or another play interrupts it.
+  async playPhrase(phrase, settings = {}) {
+    this.stop();
+    const run = await this._beginPhrase(phrase, settings);
+    return run ? run.finished : 'stopped';
+  }
+  // Plays a list of {phrase, settings} items in order, each once, without overlap. Resolves 'ended' after the last item or 'stopped' if stop() cancels the sequence. pause() restarts the current item on resume().
+  async playSequence(items, { onPhrase } = {}) {
+    this.stop();
+    const sequence = { items, index: 0, paused: false, wake: null };
+    this.sequence = sequence;
+    try {
+      for (;;) {
+        if (this.sequence !== sequence) return 'stopped';
+        if (sequence.paused) { await new Promise(resolve => { sequence.wake = resolve; }); continue; }
+        if (sequence.index >= items.length) { this.sequence = null; return 'ended'; }
+        const item = items[sequence.index];
+        onPhrase?.({ index: sequence.index, total: items.length, item });
+        const run = await this._beginPhrase(item.phrase, item.settings);
+        const outcome = run ? await run.finished : 'stopped';
+        if (this.sequence !== sequence) return 'stopped';
+        // A phrase that reached its natural end counts as played, even when a pause landed on its final moment (see pause()).
+        if (outcome === 'ended') sequence.index += 1;
+        // Paused mid-phrase: index is unchanged, so resume replays the current phrase. Paused after a completed phrase: index already points at the next phrase.
+        if (sequence.paused) continue;
+        // Still active and not paused: a pause/resume pair ran during the load window, so this phrase never started. Replay the same item instead of ending the song silently.
+        if (outcome !== 'ended') continue;
+      }
+    } finally {
+      if (this.sequence === sequence) this.sequence = null;
+    }
+  }
+  // Pause keeps the sequence active. A phrase whose audio has already reached its end (inside the natural-end tail) counts as played, so resume starts the next phrase; any earlier pause restarts the current phrase.
+  pause() {
+    const sequence = this.sequence;
+    if (!sequence || sequence.paused) return false;
+    const completed = this.runEnd !== null && this.context.currentTime >= this.runEnd;
+    sequence.paused = true; this._halt(completed ? 'ended' : 'stopped'); this.emit('state', { state: 'stopped' });
+    return true;
+  }
+  resume() {
+    const sequence = this.sequence;
+    if (!sequence || !sequence.paused) return false;
+    sequence.paused = false; const wake = sequence.wake; sequence.wake = null; wake?.();
+    return true;
+  }
+  get sequenceStatus() { return this.sequence ? (this.sequence.paused ? 'paused' : 'playing') : 'idle'; }
+  async _beginPhrase(phrase, settings = {}) {
+    const token = this.generation;
     const timeline = makeTimeline(phrase, settings);
     await this.unlock(); await this.load();
-    if (this.generation !== token) return;
+    if (this.generation !== token) return null;
     const repeatCount = settings.repeatCount ?? 1;
     if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 100) throw new Error('Choose 1 to 100 total plays.');
     const start = this.context.currentTime + 0.08, totalDuration = timeline.duration * repeatCount;
+    this.runEnd = start + totalDuration;
     let scheduled = 0;
     const fill = () => {
       const horizon = this.context.currentTime + 0.25;
@@ -102,19 +165,22 @@ export class ClarinetPlayer extends EventTarget {
       }
     };
     fill();
+    let resolveFinished; const finished = new Promise(resolve => { resolveFinished = resolve; });
+    this.finish = resolveFinished;
     this.state = 'playing'; this.emit('state', { state: 'playing', duration: timeline.duration, totalDuration, repetition:1, repeatCount });
     this.progressTimer = setInterval(() => {
       if (this.generation !== token) return;
       if (this.context.state !== 'running') { this.stop(); return; }
       const totalElapsed = Math.max(0, this.context.currentTime - start);
-      if (totalElapsed >= totalDuration + 0.2) { this.stop(); return; }
+      // Between phrases of a sequence the player stays logically playing; announce 'stopped' only when nothing else follows.
+      if (totalElapsed >= totalDuration + 0.2) { this._halt('ended'); if (!this.sequence || this.sequence.index + 1 >= this.sequence.items.length) this.emit('state', { state: 'stopped' }); return; }
       fill();
       const repetition = Math.min(repeatCount, Math.floor(totalElapsed / timeline.duration) + 1);
       const elapsed = Math.min(timeline.duration, totalElapsed - (repetition - 1) * timeline.duration);
       const active = timeline.notes.find(n => elapsed >= n.start && elapsed < n.start + n.duration);
-      this.emit('progress', { elapsed, totalElapsed, duration: timeline.duration, totalDuration, index: active?.index ?? -1, repetition, repeatCount });
+      this.emit('progress', { elapsed, totalElapsed, duration: timeline.duration, totalDuration, index: active?.index ?? -1, repetition, repeatCount, phraseIndex: this.sequence?.index ?? null });
     }, 70);
-    return timeline;
+    return { timeline, finished };
   }
   schedule(note, baseStart, volume) {
     if (!finite(volume, 0, 1)) throw new Error('Invalid playback volume.');
@@ -143,10 +209,16 @@ export class ClarinetPlayer extends EventTarget {
     source.onended = () => { source.disconnect(); gain.disconnect(); this.voices = this.voices.filter(v => v.source !== source); };
   }
   stop() {
-    this.generation++; clearTimeout(this.timer); clearInterval(this.progressTimer);
+    const sequence = this.sequence; this.sequence = null; sequence?.wake?.();
+    this._halt('stopped'); this.emit('state', { state: 'stopped' });
+  }
+  // Silences voices and timers and resolves the pending phrase promise with the reason. Does not touch the sequence.
+  _halt(reason) {
+    this.generation++; this.runEnd = null; clearTimeout(this.timer); clearInterval(this.progressTimer);
     if (this.context) for (const { source, gain } of this.voices) {
       try { gain.gain.cancelScheduledValues(this.context.currentTime); gain.gain.setValueAtTime(0, this.context.currentTime); source.stop(); } catch {}
     }
-    this.voices = []; this.state = 'stopped'; this.emit('state', { state: 'stopped' });
+    this.voices = []; this.state = 'stopped';
+    const finish = this.finish; this.finish = null; finish?.(reason);
   }
 }

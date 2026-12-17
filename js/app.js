@@ -5,10 +5,10 @@ import { openStore, sha256, STORAGE_LIMITS } from './storage.js';
 import { extractSources, decodeSourceText } from './import.js';
 import { extractDeclaredStudies } from './source-studies.js';
 import { prepareLesson, findProfile, proposeContours, DEFAULT_SETTINGS, normalizedSettings, profileDeclarations, hasUnsupportedContextRules, generatedStudyIssue } from './music.js';
-import { ClarinetPlayer } from './audio.js';
+import { ClarinetPlayer, makeTimeline, listenAction, isRepeatActivation } from './audio.js';
 import { previewNativeBackup } from './native-backup.js';
 import { recognizeLocal, stopOCR } from './ocr.js';
-import { readNotesBundle, retainUneditedNoteText } from './notes-bundle.js';
+import { readNotesBundle, retainUneditedNoteText, NOTE_LIMIT_TEXT, NOTE_LIMIT_NOTICE } from './notes-bundle.js';
 import { decodeSharedPDF, MAX_SHARED_PDF_TEXT } from './shared-pdf.js';
 import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
 
@@ -59,8 +59,9 @@ function foundationControls(lesson,phrase){
  const rangeNotice=range&&(range.outsidePreference||range.outsideInstrument)?`<p class="quiet">This source spans ${range.low.toFixed(2)}–${range.high.toFixed(2)} Hz.${range.outsidePreference?' It extends outside your selected range.':''}${range.outsideInstrument?' Some pitches exceed the bundled clarinet playback range (100–1400 Hz).':''} Written registers are retained.</p>`:'';
  return `${rangeNotice}<div class="field-grid"><div class="field"><label for="foundation-density">Carnatic speed · note slots per pulse</label><select id="foundation-density">${[1,2,4,8].map((n,i)=>`<option value="${n}" ${density===n?'selected':''}>${['First','Second','Third','Fourth'][i]} speed · ${n} per pulse</option>`).join('')}</select><small>The tala pulse stays steady.</small></div><div class="field"><label for="practice-rendering">Your practice rendering</label><select id="practice-rendering">${[['swaras','Swara syllables'],['a','A-kaaram'],['ee','Ee-kaaram'],['u','U-kaaram']].map(([value,label])=>`<option value="${value}" ${rendering===value?'selected':''}>${label}</option>`).join('')}</select><small>A prompt for your singing; the clarinet supplies the pitch guide.</small></div></div><p class="quiet">${esc(phrase.talaLabel)} · ${esc(phrase.count)} pulses per source cycle${Array.isArray(phrase.sourceGroups)?' · groups '+esc(phrase.sourceGroups.join(' + ')):''}. ${esc(lesson.profile?.name)} pitch variants: ${esc((lesson.profile?.swaras??[]).filter(n=>!['S','P'].includes(n.name)).map(n=>n.name[0].toLowerCase()+' = '+n.name).join(', '))}. Lowercase notes are middle octave; uppercase notes are upper octave; dots mark lower octave; commas sustain a slot; hyphens group phrases.</p><details><summary>Lesson guidance and exercise notation</summary>${phrase.songExercise?`<p>${esc(phrase.adaptationMethod)}</p>${phrase.substitutions?.length?`<p>Template swaras absent from a directional path are substituted: ${esc([...new Set(phrase.substitutions.map(s=>(s.sourceOctave<0?s.sourceSwara+'.':s.sourceOctave>0?s.sourceSwara.toUpperCase():s.sourceSwara)+' → '+foundationNoteLabel({kind:'pitch',name:s.targetSwara,cents:0,octave:s.targetOctave})+' ('+s.targetSwara+', '+s.direction+')'))].join('; '))}.</p>`:''}${phrase.collapses?.length?`<p>${phrase.collapses.length} template movements become repeated pitches in this raga. Compare this draft with your teacher’s pattern.</p>`:''}`:''}${FOUNDATION_GUIDE.map(([title,text])=>`<p><strong>${esc(title)}</strong> — ${esc(text)}</p>`).join('')}<p><strong>${phrase.songExercise?'Generated exercise notation':'Source exercise notation'}</strong></p><pre class="note-preview">${esc(phrase.sourceRows?.join('\n')??'')}</pre>${phrase.songExercise?`<details><summary>Original pattern template</summary>${phrase.templateSourceFlags?.length?`<p>${esc(phrase.templateSourceFlags.map(sourceFlagText).join(' '))}</p>`:''}<p>${esc(phrase.templateSourceCredit)} · ${esc(phrase.templateTitle)}</p><pre class="note-preview">${esc(phrase.templateSourceRows?.join('\n'))}</pre></details>`:''}${phrase.sourceFlags?.length?`<p class="quiet">${esc(phrase.sourceFlags.map(sourceFlagText).join(' '))}</p>`:''}</details>`;
 }
+const QUICK_START_NOTICE = { on: 'Quick start is on: attached PDFs, images and text files are not read, and only the note text is used. Uncheck the box to read them when you prepare the song.', off: 'Attached PDFs, images and text files will be read when you prepare the song.' };
 function notesBundleView() {
-  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Bring the whole note</div><h1>Your note and attachments, together.</h1><p class="lead">Import an exported Apple Note with its text, PDFs, images and recordings. Start from the note text, then read attached notation when you need it.</p></section><section class="card"><label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="quick-note-start" checked>Quick start from note text</label><p class="quiet small-spacer">Keeps selected attachments offline; notation reading is deferred. Uncheck to attempt reading supported attachments now.</p><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to 20 files, 16 MiB per file and 32 MiB total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p>${filesInput('notes-package','Choose exported note ZIP','.zip')}<p id="notes-package-progress" class="quiet small-spacer" role="status"></p><details><summary>Export from Apple Notes once</summary><ol><li>In Notes, use Share → <strong>Export as Markdown</strong>.</li><li>Save the exported folder in Files. Keep its Markdown file and <strong>Attachments</strong> folder together.</li><li>In Files, press and hold that folder and choose <strong>Compress</strong>.</li><li>Choose the resulting ZIP here.</li></ol><p>If the export is already a ZIP, choose it directly. Sharing the entire note to the PDF-only shortcut does not provide this complete package.</p></details><p class="backup-note">You choose which originals stay offline. Other originals remain in your independent Files archive; this app does not upload them. Keep the exported folder as an independent original. The current limit is 96 MiB per source file and 256 MiB of source media in this library. ZIP processing also requires at most 96 MiB per file and 256 MiB after decompression; selecting fewer offline copies does not reduce that input limit. Large-note operation still needs verification on your iPhone.</p></section></main>`;
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Bring the whole note</div><h1>Your note and attachments, together.</h1><p class="lead">Import an exported Apple Note with its text, PDFs, images and recordings. Start from the note text, then read attached notation when you need it.</p></section><section class="card"><label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="quick-note-start" checked>Quick start from note text</label><p class="quiet small-spacer" id="quick-start-notice" role="status">${QUICK_START_NOTICE.on}</p><p class="quiet small-spacer">Selected attachments are kept offline. Notation reading is deferred while quick start is on.</p><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to 20 files, 16 MiB per file and 32 MiB total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p>${filesInput('notes-package','Choose exported note ZIP','.zip')}<p id="notes-package-progress" class="quiet small-spacer" role="status"></p><details><summary>Export from Apple Notes once</summary><ol><li>In Notes, use Share → <strong>Export as Markdown</strong>.</li><li>Save the exported folder in Files. Keep its Markdown file and <strong>Attachments</strong> folder together.</li><li>In Files, press and hold that folder and choose <strong>Compress</strong>.</li><li>Choose the resulting ZIP here.</li></ol><p>If the export is already a ZIP, choose it directly. Sharing the entire note to the PDF-only shortcut does not provide this complete package.</p></details><p class="backup-note">You choose which originals stay offline. Other originals remain in your independent Files archive; this app does not upload them. Keep the exported folder as an independent original. The current limit is ${NOTE_LIMIT_TEXT.perFile} per source file and ${NOTE_LIMIT_TEXT.libraryQuota} of source media in this library. ZIP processing accepts a ZIP up to ${NOTE_LIMIT_TEXT.zipCeiling}, with at most ${NOTE_LIMIT_TEXT.perFile} per file and ${NOTE_LIMIT_TEXT.extractedTotal} of extracted entries in total; selecting fewer offline copies does not reduce that input limit. Large-note operation still needs verification on your iPhone.</p></section></main>`;
 }
 async function importNotesPackage(file) {
   if(state.retainedDraft)throw new Error('Finish or discard your unfinished source draft before importing an Apple Note.');
@@ -69,7 +70,7 @@ async function importNotesPackage(file) {
   let bundle;
   try { bundle=await readNotesBundle(file); }
   catch (error) {
-    if (['ZIP source exceeds file limit','ZIP contents exceed total limit','This note exceeds the supported source-storage size; nothing has been imported.'].includes(error.message)) error.message += ' The source ZIP processing limits are 96 MiB per file and 256 MiB after decompression, separate from the offline-library quota. Choosing fewer offline copies cannot bypass these processing limits. Nothing was imported.';
+    if (['ZIP source exceeds file limit','ZIP contents exceed total limit','This note exceeds the supported source-storage size; nothing has been imported.'].includes(error.message)) error.message += NOTE_LIMIT_NOTICE;
     throw error;
   }
   bundle.noteImportOrigin=await createNoteImportOrigin(bundle);
@@ -93,7 +94,7 @@ async function startSelectedNote(){
  if(omitted.length&&!n.archiveKept)throw new Error('Keep the complete original ZIP in Files or iCloud Drive, then confirm that copy before omitting attachments.');
  if(n.bundle.files.length>20)throw new Error('Choose a note with at most 20 source files in one import. Nothing was imported.');
  const files=n.bundle.files.filter((f,i)=>selected.has(i)),size=files.reduce((sum,f)=>sum+f.size,0),usage=await state.store.mediaUsage();
- if(usage.bytes+size>usage.limit)throw new Error(`Library: ${(usage.bytes/1048576).toFixed(1)} MiB used of 256 MiB. This selection needs ${(size/1048576).toFixed(1)} MiB; only ${((usage.limit-usage.bytes)/1048576).toFixed(1)} MiB is free. Nothing was imported. Uncheck large attachments to keep them in your Files archive, or delete an unneeded import.`);
+ if(usage.bytes+size>usage.limit)throw new Error(`Library: ${(usage.bytes/1048576).toFixed(1)} MiB used of ${NOTE_LIMIT_TEXT.libraryQuota}. This selection needs ${(size/1048576).toFixed(1)} MiB; only ${((usage.limit-usage.bytes)/1048576).toFixed(1)} MiB is free. Nothing was imported. Uncheck large attachments to keep them in your Files archive, or delete an unneeded import.`);
  const external=[];for(const f of omitted)external.push({offline:false,originalName:f.name,originalNames:f.originalNames??[f.name],type:f.type,bytes:f.size,sha256:await sha256(f),sourceRelativePath:f.sourceRelativePath,externalLocation:'User reports retaining the original archive in Files; provider location unverified'});
  const originalText=n.bundle.originalText,quickStart=n.quickStart;startImport(false,null,{...n.bundle,files});state.draft.externalSources=external;state.noteImport=null;n=null;omitted=null;
  root.querySelectorAll('input,textarea,select').forEach(e=>e.disabled=true);
@@ -154,6 +155,15 @@ function selectedPhrase() {
   if(activity==='varisai'&&wanted&&wanted.family===state.lesson.varisaiFamily)return choices.find(p=>p.songExercise&&p.foundationFamily===wanted.family&&p.foundationExercise===wanted.number&&(p.foundationVersion??null)===(wanted.version??null));
   return choices.find(p => p.id === saved) ?? (activity === 'varisai' ? choices.find(p => p.varisaiChoice === 'sarali') : null) ?? choices[0];
 }
+function noteMarkup(phrase) {
+  const lesson = state.lesson, guided = lesson.foundationFamily || phrase.songExercise;
+  return phrase.events.map((event, i) => `<span class="note${event.boundary ? ' boundary' : ''}" data-note="${i}"><span>${esc(guided ? foundationNoteLabel(event) : noteLabel(event))}</span><small>${guided ? `${event.beats}/${esc(lesson.foundationDensity ?? 1)} pulse` : event.beats === 1 ? '1 beat' : `${Math.round(event.beats * 100) / 100} beats`}</small></span>`).join('');
+}
+function playbackCaption(phrase) {
+  if (phrase?.freeTime) return 'Draft timing, not a measured alapana performance';
+  const lesson = state.lesson;
+  return `${displayBPM(effectiveBPM(phrase)*lesson.settings.speed)} BPM playback${lesson.settings.speed!==1?` (source ${displayBPM(effectiveBPM(phrase))} × ${esc(lesson.settings.speed)})`:''} · ${esc(effectiveCount(phrase))} pulses per cycle`;
+}
 function songExerciseControls(lesson){
  const sourceAvailable=(lesson.phrases??[]).some(p=>p.activity==='varisai'&&!p.songExercise);
  return `<div class="field"><label for="song-varisai-family">Exercises for ${esc(lesson.title)}</label><select id="song-varisai-family">${Object.entries({...FOUNDATION_FAMILIES,...(sourceAvailable?{source:'From your retained sources'}:{})}).map(([family,label])=>`<option value="${family}" ${lesson.varisaiFamily===family?'selected':''}>${esc(label)}</option>`).join('')}</select><small>Generated from this song’s saved ${esc(lesson.profile?.name??'unresolved')} raga paths. Exercise talas follow the pattern material; your song’s tala remains unchanged.</small></div>${(lesson.exerciseUnavailable??[]).some(x=>x.family===lesson.varisaiFamily)?`<details><summary>Other pattern availability</summary>${lesson.exerciseUnavailable.filter(x=>x.family===lesson.varisaiFamily).map(x=>`<p>${esc(x.title)}: ${esc(x.reason)}</p>`).join('')}</details>`:''}${issueBlock(lesson.exerciseIssues??[])}`;
@@ -169,7 +179,7 @@ function journeyView() {
   const disabledOptions = [];
   const nativeVariants = versionChoices().length ? `<div class="field"><label for="variant-choice">Saved version</label><select id="variant-choice">${versionChoices().map(v => `<option value="${esc(v.id)}" ${lesson.activeVariantID === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select><small>Earlier web preparations are available under Original note and files. Native versions are retained; not every native queue is reproduced.</small></div>` : '';
   const journeySteps=lesson.foundationFamily ? '' : `<nav class="stepper" aria-label="Practice journey">${ACTIVITIES.map((a, i) => `<button class="step${a === activity ? ' active' : ''}${completed.includes(a) ? ' completed' : ''}" data-activity="${a}" ${a === activity ? 'aria-current="step"' : ''}><span class="step-number">${i + 1}</span>${LABELS[a]}</button>`).join('')}</nav>`;
-  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><div class="journey-title spacer"><div><div class="eyebrow">${esc(lesson.profile?.name || 'Explicit-pitch reference')}</div><h1>${esc(lesson.title)}</h1></div><button class="text-button" id="practice-settings">Settings</button></div>${journeySteps}<section class="card activity-card"><div class="eyebrow">${index + 1} · ${LABELS[activity]}</div><h2>${LABELS[activity]}</h2><p class="activity-intro">${DESCRIPTIONS[activity]}</p>${generatedIssue?`<p class="quiet" role="status">${esc(generatedIssue)}</p>`:''}${!lesson.foundationFamily&&activity==='varisai'?songExerciseControls(lesson):''}${nativeVariants}${choices.length ? `<div class="field"><label for="phrase-choice">${activity === 'varisai' ? 'Choose a pattern' : 'Choose a source line or study'}</label><select id="phrase-choice">${phrase?'':'<option value="" selected disabled>Selected pattern unavailable — choose another</option>'}${choices.map(p => `<option value="${esc(p.id)}" ${p.id === phrase?.id ? 'selected' : ''}>${esc(p.title)}${p.generated ? ' · generated study' : ''}</option>`).join('')}</select></div>`:''}${phrase ? `${foundationControls(lesson,phrase)}<div class="field"><label for="repeat-count">Times to play</label><input id="repeat-count" type="number" min="1" max="100" step="1" value="${esc(lesson.repeatCounts?.[activity] ?? 1)}"><small>Total plays, including the first. Saved separately for each activity. Stop ends the remaining plays.</small></div><div class="tags"><span class="tag ${phrase.generated ? 'warning' : 'source'}">${phrase.generated ? 'Generated path study' : 'Source draft'}</span>${phrase.freeTime ? '<span class="tag warning">Alapana source · provisional time grid</span>' : ''}<span class="tag">Clarinet reference</span><span class="tag warning" id="motion-status">${esc(movementLabel(phrase))}</span></div><div class="notes-label">Follow the swaras${phrase.events.length > 120 ? ' · scroll for the full phrase' : ''}</div><div class="notes" aria-label="Phrase notation">${notes}</div><p class="source-info">${esc(phrase.source || 'Retained source; unconfirmed interpretation.')}</p>` : `<div class="empty"><h3>No playable ${LABELS[activity].toLowerCase()} yet</h3><p class="small-spacer">${activity==='varisai'&&lesson.varisaiSelection?`${lesson.varisaiSelection.unresolvedID?'Your earlier selected pattern cannot be identified from this import. Choose a pattern explicitly.':`Your selected ${esc(FOUNDATION_FAMILIES[lesson.varisaiSelection.family]??lesson.varisaiSelection.family)} ${esc(lesson.varisaiSelection.number)} is unavailable with these settings. Restore its range or choose another pattern explicitly.`} Playback has not switched to a different exercise.`:activity==='varisai'&&!lesson.foundationFamily&&lesson.varisaiFamily!=='source'?`No generated patterns are available for this family. ${esc(missingFamilyReason??'Resolve the raga paths or review the pattern availability.')} Review pattern availability and your selected raga or practice range, or choose another family. Original source notation is retained.`:`Add or correct the source notation${activity === 'varisai' ? ' and resolve the raga paths' : ''}. Nothing was guessed from lyrics.`}</p><button class="text-button" id="prepare-existing-empty">Prepare all activities from my sources</button></div>`}${disabledOptions.length ? `<details><summary>Other varisai options</summary>${disabledOptions.map(o => `<p><strong>${esc(o.name)}</strong> · ${esc(o.reason)}</p>`).join('')}</details>` : ''}<details><summary>Pitch movement</summary><div class="field"><label for="movement-mode">Reference style</label><select id="movement-mode" ${state.lesson.profile&&!steadyReference?'':'disabled'}><option value="plain" ${referenceMode === 'plain' ? 'selected' : ''}>Source reference</option><option value="connectedPath" ${['connectedPath', 'connected'].includes(referenceMode) ? 'selected' : ''}>Connected slides · draft experiment</option><option value="contextual" ${referenceMode === 'contextual' ? 'selected' : ''}>Contextual gamaka proposals · limited examples</option></select><small>${steadyReference?'Varisai references use steady notes. Draft pitch movement is available for source practice. ':state.lesson.profile?'':'Resolve a raga profile before selecting generated pitch movement. '}Original curves are preserved. Connected slides are not universal raga gamakas; contextual examples only apply where their exact note pattern matches.</small></div></details>${issueBlock([...(lesson.issues??[]),...(lesson.playbackSettingsWarning?[lesson.playbackSettingsWarning]:[]),...(state.alignmentIssues?.[lesson.id]?[state.alignmentIssues[lesson.id]]:[])], 'Check before relying on these drafts', true)}<details><summary>Original note and files</summary><p class="note-preview">${esc(lesson.originalText)}</p><div class="source-files">${state.files.map(sourceFileRow).join('')}</div>${lesson.preparationHistoryCount ? `<p>${lesson.preparationHistoryCount} earlier preparation snapshot(s) retained in the backup.</p><button class="text-button" id="view-history">Earlier preparations</button>` : ''}${lesson.originalNative ? '<p>Original native versions, settings and metadata are retained in your backup. Some native features are not reproduced by the web controls.</p>' : ''}${lesson.foundationFamily?'':`<button class="text-button" id="prepare-existing">Prepare all activities from my sources</button>`}</details><details><summary>Your recordings</summary><p>Record your practice after listening. Each capture is limited to 16 MiB and 1,200 completed chunks (about 20 minutes at one-second slices); sources and saved takes share the 256 MiB library limit. When the library is full, save new captures separately through Backup. Keep independent library backups. Microphone access starts only when you tap Record. Switching away ends capture; completed chunks can be recovered after interruption.</p>${state.pending.filter(c=>c.lessonID===lesson.id&&c.id!==state.recording?.id).map(c=>`<div class="source-file"><span>Interrupted capture · ${bytes(c.bytes)}<br><small>${esc(c.createdAt)}</small></span>${c.bytes?`<button class="text-button" data-capture="${esc(c.id)}">Recover completed chunks</button>`:`<button class="text-button" data-empty-capture="${esc(c.id)}">Clear empty capture</button>`}</div>`).join('')}<button class="text-button ${state.recording ? 'recording' : ''}" id="record-take">${state.recording ? 'Stop and save recording' : 'Record a take'}</button><div id="take-list" class="source-files">${state.files.filter(f => f.type.startsWith('audio/')&&f.playbackSupported!==false).map(f => `<div class="source-file"><span>${esc(f.originalName)}</span><button class="text-button" data-source="${esc(f.id)}">Listen / open</button></div>`).join('')}</div></details></section><p class="backup-note">${state.offlineReady ? 'Offline download checked.' : 'Download the app once before relying on offline use.'} Keep an independent backup in Files.</p></main><footer class="transport"><div class="transport-inner">${button('▶ Listen', 'listen', false, `class-extra="listen" ${phrase && !generatedIssue ? '' : 'disabled'}`)}<button class="button secondary" id="next-activity">${lesson.foundationFamily?'Finish practice':index === 3 ? 'Finish journey ✓' : `Next: ${LABELS[ACTIVITIES[index + 1]]} →`}</button></div><div class="transport-inner" style="display:block"><div class="progress"><div class="progress-fill" id="progress-fill"></div></div><div class="transport-caption"><span id="playback-label">${phrase?.freeTime ? 'Draft timing, not a measured alapana performance' : `${displayBPM(effectiveBPM(phrase)*lesson.settings.speed)} BPM playback${lesson.settings.speed!==1?` (source ${displayBPM(effectiveBPM(phrase))} × ${esc(lesson.settings.speed)})`:''} · ${esc(effectiveCount(phrase))} pulses per cycle`}</span><span id="repeat-label"></span><span id="beat-label"></span><span id="elapsed"></span></div></div></footer>`;
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><div class="journey-title spacer"><div><div class="eyebrow">${esc(lesson.profile?.name || 'Explicit-pitch reference')}</div><h1>${esc(lesson.title)}</h1></div><button class="text-button" id="practice-settings">Settings</button></div>${journeySteps}<section class="card activity-card"><div class="eyebrow">${index + 1} · ${LABELS[activity]}</div><h2>${LABELS[activity]}</h2><p class="activity-intro">${DESCRIPTIONS[activity]}</p>${generatedIssue?`<p class="quiet" role="status">${esc(generatedIssue)}</p>`:''}${!lesson.foundationFamily&&activity==='varisai'?songExerciseControls(lesson):''}${nativeVariants}${choices.length ? `<div class="field"><label for="phrase-choice">${activity === 'varisai' ? 'Choose a pattern' : 'Choose a source line or study'}</label><select id="phrase-choice">${phrase?'':'<option value="" selected disabled>Selected pattern unavailable — choose another</option>'}${choices.map(p => `<option value="${esc(p.id)}" ${p.id === phrase?.id ? 'selected' : ''}>${esc(p.title)}${p.generated ? ' · generated study' : ''}</option>`).join('')}</select></div>`:''}${phrase ? `${foundationControls(lesson,phrase)}<div class="field"><label for="repeat-count">Times to play</label><input id="repeat-count" type="number" min="1" max="100" step="1" value="${esc(lesson.repeatCounts?.[activity] ?? 1)}"><small>Total plays, including the first. Saved separately for each activity. Stop ends the remaining plays.</small></div><div class="tags"><span class="tag ${phrase.generated ? 'warning' : 'source'}">${phrase.generated ? 'Generated path study' : 'Source draft'}</span>${phrase.freeTime ? '<span class="tag warning">Alapana source · provisional time grid</span>' : ''}<span class="tag">Clarinet reference</span><span class="tag warning" id="motion-status">${esc(movementLabel(phrase))}</span></div><div class="notes-label">Follow the swaras${phrase.events.length > 120 ? ' · scroll for the full phrase' : ''}</div><div class="notes" aria-label="Phrase notation">${notes}</div><p class="source-info">${esc(phrase.source || 'Retained source; unconfirmed interpretation.')}</p>` : `<div class="empty"><h3>No playable ${LABELS[activity].toLowerCase()} yet</h3><p class="small-spacer">${activity==='varisai'&&lesson.varisaiSelection?`${lesson.varisaiSelection.unresolvedID?'Your earlier selected pattern cannot be identified from this import. Choose a pattern explicitly.':`Your selected ${esc(FOUNDATION_FAMILIES[lesson.varisaiSelection.family]??lesson.varisaiSelection.family)} ${esc(lesson.varisaiSelection.number)} is unavailable with these settings. Restore its range or choose another pattern explicitly.`} Playback has not switched to a different exercise.`:activity==='varisai'&&!lesson.foundationFamily&&lesson.varisaiFamily!=='source'?`No generated patterns are available for this family. ${esc(missingFamilyReason??'Resolve the raga paths or review the pattern availability.')} Review pattern availability and your selected raga or practice range, or choose another family. Original source notation is retained.`:`Add or correct the source notation${activity === 'varisai' ? ' and resolve the raga paths' : ''}. Nothing was guessed from lyrics.`}</p><button class="text-button" id="prepare-existing-empty">Prepare all activities from my sources</button></div>`}${disabledOptions.length ? `<details><summary>Other varisai options</summary>${disabledOptions.map(o => `<p><strong>${esc(o.name)}</strong> · ${esc(o.reason)}</p>`).join('')}</details>` : ''}<details><summary>Pitch movement</summary><div class="field"><label for="movement-mode">Reference style</label><select id="movement-mode" ${state.lesson.profile&&!steadyReference?'':'disabled'}><option value="plain" ${referenceMode === 'plain' ? 'selected' : ''}>Source reference</option><option value="connectedPath" ${['connectedPath', 'connected'].includes(referenceMode) ? 'selected' : ''}>Connected slides · draft experiment</option><option value="contextual" ${referenceMode === 'contextual' ? 'selected' : ''}>Contextual gamaka proposals · limited examples</option></select><small>${steadyReference?'Varisai references use steady notes. Draft pitch movement is available for source practice. ':state.lesson.profile?'':'Resolve a raga profile before selecting generated pitch movement. '}Original curves are preserved. Connected slides are not universal raga gamakas; contextual examples only apply where their exact note pattern matches.</small></div></details>${issueBlock([...(lesson.issues??[]),...(lesson.playbackSettingsWarning?[lesson.playbackSettingsWarning]:[]),...(state.alignmentIssues?.[lesson.id]?[state.alignmentIssues[lesson.id]]:[])], 'Check before relying on these drafts', true)}<details><summary>Original note and files</summary><p class="note-preview">${esc(lesson.originalText)}</p><div class="source-files">${state.files.map(sourceFileRow).join('')}</div>${lesson.preparationHistoryCount ? `<p>${lesson.preparationHistoryCount} earlier preparation snapshot(s) retained in the backup.</p><button class="text-button" id="view-history">Earlier preparations</button>` : ''}${lesson.originalNative ? '<p>Original native versions, settings and metadata are retained in your backup. Some native features are not reproduced by the web controls.</p>' : ''}${lesson.foundationFamily?'':`<button class="text-button" id="prepare-existing">Prepare all activities from my sources</button>`}</details><details><summary>Your recordings</summary><p>Record your practice after listening. Each capture is limited to 16 MiB and 1,200 completed chunks (about 20 minutes at one-second slices); sources and saved takes share the 256 MiB library limit. When the library is full, save new captures separately through Backup. Keep independent library backups. Microphone access starts only when you tap Record. Switching away ends capture; completed chunks can be recovered after interruption.</p>${state.pending.filter(c=>c.lessonID===lesson.id&&c.id!==state.recording?.id).map(c=>`<div class="source-file"><span>Interrupted capture · ${bytes(c.bytes)}<br><small>${esc(c.createdAt)}</small></span>${c.bytes?`<button class="text-button" data-capture="${esc(c.id)}">Recover completed chunks</button>`:`<button class="text-button" data-empty-capture="${esc(c.id)}">Clear empty capture</button>`}</div>`).join('')}<button class="text-button ${state.recording ? 'recording' : ''}" id="record-take">${state.recording ? 'Stop and save recording' : 'Record a take'}</button><div id="take-list" class="source-files">${state.files.filter(f => f.type.startsWith('audio/')&&f.playbackSupported!==false).map(f => `<div class="source-file"><span>${esc(f.originalName)}</span><button class="text-button" data-source="${esc(f.id)}">Listen / open</button></div>`).join('')}</div></details></section><p class="backup-note">${state.offlineReady ? 'Offline download checked.' : 'Download the app once before relying on offline use.'} Keep an independent backup in Files.</p></main><footer class="transport"><div class="transport-inner">${button('▶ Listen', 'listen', false, `class-extra="listen" ${phrase && !generatedIssue ? '' : 'disabled'}`)}<button class="button secondary" id="next-activity">${lesson.foundationFamily?'Finish practice':index === 3 ? 'Finish journey ✓' : `Next: ${LABELS[ACTIVITIES[index + 1]]} →`}</button></div><div class="transport-inner whole-song-row">${button('▶ Play whole song', 'play-whole', true, `aria-pressed="false" ${choices.length ? '' : 'disabled'}`)}${button('Pause', 'pause-whole', true, 'disabled')}<span class="quiet" id="whole-status" role="status" aria-live="polite"></span></div><div class="transport-inner" style="display:block"><div class="progress"><div class="progress-fill" id="progress-fill"></div></div><div class="transport-caption"><span id="playback-label">${phrase?.freeTime ? 'Draft timing, not a measured alapana performance' : `${displayBPM(effectiveBPM(phrase)*lesson.settings.speed)} BPM playback${lesson.settings.speed!==1?` (source ${displayBPM(effectiveBPM(phrase))} × ${esc(lesson.settings.speed)})`:''} · ${esc(effectiveCount(phrase))} pulses per cycle`}</span><span id="repeat-label"></span><span id="beat-label"></span><span id="elapsed"></span></div></div></footer>`;
 }
 function backupView() {
   return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Keep an independent copy</div><h1>Back up your library</h1><p class="lead">A backup contains your web lessons, cached original files, saved recordings and retained preparations. Originals kept outside the app are described in the backup; their bytes are not included. Finish or recover interrupted captures first.</p></section><section class="card"><h2>Save to Files</h2>${state.pending.length?`<div class="spacer"><h3>Unfinished captures</h3><p>Recover inside the song, or save the completed portion separately. If library limits prevent recovery, verify this separate file in Files before clearing its spool. The last unfinished portion may be missing.</p>${state.pending.map(c=>`<div class="source-file"><span>${esc(c.filename)} · ${bytes(c.bytes)}</span>${c.bytes?`<button class="text-button" data-export-capture="${esc(c.id)}">Prepare separate file</button>${state.captureDownloads.has(c.id)?`<button class="text-button" data-save-capture="${esc(c.id)}">Save capture to Files</button><a class="text-button" href="${esc(state.captureDownloads.get(c.id).url)}" download="${esc(state.captureDownloads.get(c.id).file.name)}" data-download-capture="${esc(c.id)}">Download file</a>`:''}${state.captureExports.has(c.id)?`<button class="text-button" data-clear-exported-capture="${esc(c.id)}">I saved it — clear spool</button>`:''}`:`<button class="text-button" data-empty-capture="${esc(c.id)}">Clear empty capture</button>`}</div>`).join('')}</div>`:''}<p class="quiet small-spacer">Keep the backup outside this app. Clearing browser data or changing the app’s web address can make this library inaccessible.</p><div class="button-row">${button(state.backup ? 'Create a fresh backup' : 'Create backup', 'export-backup')}${state.backup ? button('Save backup', 'save-backup', true)+`<a class="button secondary" id="download-backup" href="${esc(state.backupURL)}" download="${esc(state.backupName)}">Download backup</a>` : ''}</div>${state.backup ? `<p class="quiet small-spacer">${state.externalBackupCount?`${state.externalBackupCount} external original(s) are described but not included. Keep their independent Files archives. `:''}Integrity checked · ${bytes(state.backup.size)} · ready to save. Choose Save to Files and select iCloud Drive if you want a cloud copy. Confirm the file appears there; this app cannot verify iCloud synchronization.</p>` : ''}<details ${state.importPlan ? 'open' : ''}><summary>Import or restore a library</summary><p>A verified import preserves your existing library. Unchanged items can be reused; conflicting items are added as separate copies. Native backups preserve original metadata and report features that are not mapped into the web controls.</p>${filesInput('backup-file', 'Choose a web ZIP/JSON or native backup', '.zip,.json,.nhbackup')}<div id="backup-preview">${backupPlanView()}</div></details><p class="backup-note">Native backups cover only the native app’s selected library. Keep your Notes originals and other native recovery/history material separately.</p></section></main>`;
@@ -194,7 +204,22 @@ function render() {
   bindCommon(); bindView();
   if(state.view==='sharedPDF')document.querySelector('#shared-pdf-text').value=state.sharedPDFText;
   if(focusID)document.getElementById(focusID)?.focus({preventScroll:true});
-  if (state.view === 'journey') { document.querySelector('#listen')?.classList.add('listen'); updatePlayerState(); }
+  if (state.view === 'journey') { document.querySelector('#listen')?.classList.add('listen'); updatePlayerState(); updateWholeControls(); }
+  syncTransportHeight();
+}
+// Publishes the measured fixed footer height so page padding, the notices link and toasts clear it. Library and other views have no footer.
+let transportObserver = null;
+function syncTransportHeight() {
+  const apply = () => {
+    const footer = document.querySelector('.transport');
+    document.documentElement?.style.setProperty('--transport-h', footer ? Math.ceil(footer.getBoundingClientRect().height) + 'px' : '0px');
+  };
+  apply();
+  if (typeof ResizeObserver !== 'function') return;
+  transportObserver ??= new ResizeObserver(apply);
+  transportObserver.disconnect();
+  const footer = document.querySelector('.transport');
+  if (footer) transportObserver.observe(footer);
 }
 function bind(id, callback) { document.getElementById(id)?.addEventListener('click', callback); }
 async function readPendingCaptures(){try{const captures=await pendingCaptures();state.captureError=null;return captures;}catch(error){state.captureError=error.message;toast('Capture recovery storage is unavailable. Saved songs can still open; a complete backup cannot be verified.',true);return [];}}
@@ -216,7 +241,7 @@ async function deleteImport(id) {
   if(!confirm(`Delete “${lesson.title}” from this app?\n\nThis removes its local note, attached files, saved recordings and earlier preparations. Other imports and originals in Apple Notes or Files are unaffected. Saved backups can restore it.`))return;
   if((await pendingCaptures(id)).length)throw new Error('A recording became pending. Save it before deleting this import.');
   await state.store.deleteLesson(id,renderedRevision);
-  if(state.lesson?.id===id){state.lesson=null;state.files=[];}
+  if(state.lesson?.id===id){player.stop();state.lesson=null;state.files=[];}
   if(state.backupURL)URL.revokeObjectURL(state.backupURL);state.backupURL=null;state.backup=null;
   await library();toast('Import deleted from this local library.');
 }
@@ -368,37 +393,121 @@ async function chooseActivity(activity) {
 }
 async function listen() {
   if(state.recording){toast('Stop and save your recording before listening.');return;}
-  if (player.state === 'playing') { player.stop(); return; }
+  // Shares the label's decision: during an active whole song (running, loading the next phrase, or paused) this stops the song and starts no phrase.
+  const action = listenAction(player);
+  if (action !== 'play-phrase') { player.stop(); return; }
   const phrase = selectedPhrase(); if (!phrase) return;
-  if(phrase.songExercise&&state.alignmentIssues?.[state.lesson.id]){toast('Exercise update needs attention before playback: '+state.alignmentIssues[state.lesson.id],true);return;}
+  const gate = alignmentGate(phrase); if (gate) { toast(gate, true); return; }
   const button = document.querySelector('#listen'); button.textContent = 'Loading clarinet…'; button.disabled = true;
   try {
-    const repeatCount = Number(document.querySelector('#repeat-count')?.value ?? state.lesson.repeatCounts?.[state.lesson.currentActivity] ?? 1);
-    if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 100) throw new Error('Choose 1 to 100 total plays.');
-    const generatedIssue = phrase.generated ? generatedStudyIssue(phrase, phrase.profile ?? state.lesson.profile, repeatCount) : null;
-    if (generatedIssue) throw new Error(generatedIssue);
-    const settings = { ...state.lesson.settings, gamakaMode:phrase.songExercise||state.lesson.foundationFamily?'plain':state.lesson.settings.gamakaMode, repeatCount, bpm: state.lesson.settings.tempoOverride ? state.lesson.settings.bpm : phrase.bpm ?? state.lesson.settings.bpm };
-    let reference = foundationReference(phrase,state.lesson.foundationDensity??1);
-    if (settings.gamakaMode && settings.gamakaMode !== 'plain' && state.lesson.profile) {
-      const proposal = proposeContours(reference, phrase.profile ?? state.lesson.profile, settings.gamakaMode, settings);
-      reference = proposal.phrase;
-      if (proposal.issues?.length) toast(proposal.issues.join(' '));
-      const motion=document.querySelector('#motion-status');if(motion)motion.textContent=proposal.appliedRuleIDs.length?`Draft movement · ${proposal.appliedRuleIDs.length} applied proposals${phrase.events.some(e=>e.contour?.length)?' · source curves retained':''}`:phrase.events.some(e=>e.contour?.length||e.expressions?.length||e.nativeExpressions?.length)?movementLabel(phrase):'No proposal matched · plain reference';
-    }
-    await player.play(reference, settings);
+    const playback = buildPlayback(phrase, readRepeatCount());
+    if (playback.issues.length) toast(playback.issues.join(' '));
+    if (playback.motion !== null) { const motion=document.querySelector('#motion-status');if(motion)motion.textContent=playback.motion; }
+    await player.play(playback.reference, playback.settings);
   } catch (error) { player.stop(); toast(error.message, true); }
   finally { if (button.isConnected) { button.disabled = false; updatePlayerState(); } }
 }
+function alignmentGate(phrase) {
+  return phrase.songExercise && state.alignmentIssues?.[state.lesson.id] ? 'Exercise update needs attention before playback: ' + state.alignmentIssues[state.lesson.id] : null;
+}
+function readRepeatCount() {
+  const repeatCount = Number(document.querySelector('#repeat-count')?.value ?? state.lesson.repeatCounts?.[state.lesson.currentActivity] ?? 1);
+  if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > 100) throw new Error('Choose 1 to 100 total plays.');
+  return repeatCount;
+}
+// Shared by Listen and Play whole song: generated-study guard, practice settings and reference build, with the same movement rules.
+function buildPlayback(phrase, repeatCount) {
+  const generatedIssue = phrase.generated ? generatedStudyIssue(phrase, phrase.profile ?? state.lesson.profile, repeatCount) : null;
+  if (generatedIssue) throw new Error(generatedIssue);
+  const settings = { ...state.lesson.settings, gamakaMode:phrase.songExercise||state.lesson.foundationFamily?'plain':state.lesson.settings.gamakaMode, repeatCount, bpm: state.lesson.settings.tempoOverride ? state.lesson.settings.bpm : phrase.bpm ?? state.lesson.settings.bpm };
+  const playback = { reference: foundationReference(phrase, state.lesson.foundationDensity ?? 1), settings, issues: [], motion: null };
+  if (settings.gamakaMode && settings.gamakaMode !== 'plain' && state.lesson.profile) {
+    const proposal = proposeContours(playback.reference, phrase.profile ?? state.lesson.profile, settings.gamakaMode, settings);
+    playback.reference = proposal.phrase;
+    playback.issues = proposal.issues ?? [];
+    playback.motion = proposal.appliedRuleIDs.length ? `Draft movement · ${proposal.appliedRuleIDs.length} applied proposals${phrase.events.some(e=>e.contour?.length)?' · source curves retained':''}` : phrase.events.some(e=>e.contour?.length||e.expressions?.length||e.nativeExpressions?.length) ? movementLabel(phrase) : 'No proposal matched · plain reference';
+  }
+  return playback;
+}
 function updatePlayerState() {
   const button = document.querySelector('#listen');
-  if(button?.disabled&&player.state!=='playing')return;
-  if (button) button.textContent = player.state === 'playing' ? '■ Stop' : '▶ Listen';
+  const action = listenAction(player);
+  if(button?.disabled&&action==='play-phrase')return;
+  if (button) button.textContent = action === 'play-phrase' ? '▶ Listen' : '■ Stop';
   if (player.state !== 'playing') {
     document.querySelectorAll('.note.is-current').forEach(n => n.classList.remove('is-current'));
     const progress = document.querySelector('#progress-fill'); if (progress) progress.style.width = '0%';
     const elapsed = document.querySelector('#elapsed'); if (elapsed) elapsed.textContent = '';
     const repeats = document.querySelector('#repeat-label'); if (repeats) repeats.textContent = '';
   }
+}
+const WHOLE_SONG_REPEATS = 1;
+// Shown while the whole song is idle. Times to play is not applied to whole-song playback.
+const WHOLE_SONG_NOTE = 'Each phrase plays once. Times to play applies to Listen.';
+const wholeSong = { token: 0, items: null, index: 0, total: 0, startedAt: null };
+// Shows one phrase in the existing notation, caption and picker without re-rendering the journey.
+function showPhraseInPlace(phrase, playback) {
+  const picker = document.querySelector('#phrase-choice');
+  if (picker && [...picker.options].some(option => option.value === phrase.id)) picker.value = phrase.id;
+  const notes = document.querySelector('.notes'); if (notes) notes.innerHTML = noteMarkup(phrase);
+  const source = document.querySelector('.source-info'); if (source) source.textContent = phrase.source || 'Retained source; unconfirmed interpretation.';
+  const caption = document.querySelector('#playback-label'); if (caption) caption.innerHTML = playbackCaption(phrase);
+  const motion = document.querySelector('#motion-status'); if (motion) motion.textContent = playback?.motion ?? movementLabel(phrase);
+  state.currentPhrase = phrase;
+}
+function showWholePhrase(index) {
+  const items = wholeSong.items; if (!items) return;
+  wholeSong.index = index; wholeSong.total = items.length;
+  showPhraseInPlace(items[index].phrase, items[index].playback);
+  updateWholeControls();
+}
+// Plays every phrase of the open activity once, in order. Every phrase is validated before the first note.
+async function playWholeSong() {
+  if (state.recording) { toast('Stop and save your recording before listening.'); return; }
+  if (player.sequenceStatus !== 'idle') {
+    // A second Play click within the double-click window after a start is ignored, so a double click does not start and stop the song.
+    if (isRepeatActivation(wholeSong.startedAt, performance.now())) return;
+    player.stop(); return;
+  }
+  const phrases = availablePhrases(state.lesson.currentActivity || 'varisai');
+  if (!phrases.length) { toast('No playable phrases in this activity yet.', true); return; }
+  let items; const issues = [];
+  try {
+    items = phrases.map(phrase => {
+      const gate = alignmentGate(phrase); if (gate) throw new Error(gate);
+      const playback = buildPlayback(phrase, WHOLE_SONG_REPEATS);
+      makeTimeline(playback.reference, playback.settings);
+      issues.push(...playback.issues);
+      return { phrase, playback };
+    });
+  } catch (error) { toast(error.message, true); return; }
+  if (issues.length) toast([...new Set(issues)].join(' '));
+  const token = ++wholeSong.token;
+  wholeSong.items = items; wholeSong.index = 0; wholeSong.total = items.length; wholeSong.startedAt = performance.now();
+  const sequence = player.playSequence(items.map(({ playback }) => ({ phrase: playback.reference, settings: playback.settings })), { onPhrase: ({ index }) => showWholePhrase(index) });
+  updateWholeControls();
+  try { await sequence; }
+  catch (error) { player.stop(); toast(error.message, true); }
+  finally {
+    if (wholeSong.token === token) {
+    wholeSong.items = null;
+    // render() rebuilds the footer and disables Pause; keep keyboard focus on the Play whole song control when it was on either whole-song control.
+    const keepFocus = ['play-whole', 'pause-whole'].includes(document.activeElement?.id);
+    if (state.view === 'journey') render(); else updateWholeControls();
+    if (keepFocus && state.view === 'journey') document.getElementById('play-whole')?.focus({ preventScroll: true });
+  }
+  }
+}
+function toggleWholePause() {
+  if (player.sequenceStatus === 'playing') player.pause();
+  else if (player.sequenceStatus === 'paused') player.resume();
+  updateWholeControls();
+}
+function updateWholeControls() {
+  const status = player.sequenceStatus, play = document.querySelector('#play-whole'), pause = document.querySelector('#pause-whole'), text = document.querySelector('#whole-status');
+  if (play) { play.textContent = status === 'idle' ? '▶ Play whole song' : '■ Stop whole song'; play.setAttribute('aria-pressed', String(status !== 'idle')); }
+  if (pause) { pause.disabled = status === 'idle'; pause.textContent = status === 'paused' ? 'Resume' : 'Pause'; }
+  if (text) text.textContent = status === 'idle' ? WHOLE_SONG_NOTE : `${status === 'paused' ? 'Paused at' : 'Playing'} phrase ${wholeSong.index + 1} of ${wholeSong.total}`;
 }
 function showSettings() {
   if(state.recording){toast('Stop and save your recording before changing practice settings.');return;}
@@ -587,6 +696,7 @@ function bindView() {
     bind('start-note-practice',()=>action(startSelectedNote));bind('save-original-archive',()=>{captureNoteSelection();saveFile(state.noteImport.archive,state.noteImport.archive.name)?.catch(e=>{if(e.name!=='AbortError')toast(e.message,true);});});
   } else if(state.view==='notesBundle'){
     document.querySelector('#notes-package').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';if(file)action(()=>importNotesPackage(file));});
+    document.querySelector('#quick-note-start')?.addEventListener('change',event=>{const notice=document.querySelector('#quick-start-notice');if(notice)notice.textContent=event.target.checked?QUICK_START_NOTICE.on:QUICK_START_NOTICE.off;});
   } else if(state.view === 'sharedPDF'){
     bind('read-shared-pdf',()=>action(readSharedPDF));
     bind('use-shared-pdf',()=>action(()=>receiveSharedPDF(document.querySelector('#shared-pdf-text').value)));
@@ -625,7 +735,7 @@ function bindView() {
     document.querySelector('#review-text').addEventListener('input',()=>{document.querySelector('#save-prepared').textContent='Update preview';});
     bind('save-prepared', () => action(savePrepared)); bind('reprepare-text', () => action(() => prepareSources(document.querySelector('#review-text').value)));
   } else if (state.view === 'journey') {
-    bind('practice-settings', showSettings); bind('listen', listen);
+    bind('practice-settings', showSettings); bind('listen', listen); bind('play-whole', playWholeSong); bind('pause-whole', toggleWholePause);
     document.querySelector('#song-varisai-family')?.addEventListener('change',event=>action(async()=>{player.stop();const family=event.target.value,first=(state.lesson.phrases??[]).find(p=>p.activity==='varisai'&&(family==='source'?!p.songExercise:p.songExercise&&p.foundationFamily===family));await saveLessonFields({varisaiFamily:family,varisaiSelection:first?.songExercise?{family,number:first.foundationExercise,version:first.foundationVersion??null}:null,selections:{...state.lesson.selections,varisai:first?.id??null}});render();}));
     for(const [id,key] of [['foundation-density','foundationDensity'],['practice-rendering','practiceRendering']])document.querySelector('#'+id)?.addEventListener('change',event=>action(async()=>{player.stop();const value=key==='foundationDensity'?Number(event.target.value):event.target.value;await saveLessonFields({[key]:value});render();}));
     document.querySelector('#repeat-count')?.addEventListener('change', event => action(async () => {

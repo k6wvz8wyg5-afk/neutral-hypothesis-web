@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "6f5aa72e8586d1c1",
-  "totalBytes": 31971921,
+  "version": "8f127884b6f2fe9e",
+  "totalBytes": 31989638,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -85,13 +85,13 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 119712,
-      "sha256": "762becbff354b34d85e4fed109aec14db1a5172aae21d0f57f773e164258b614"
+      "bytes": 127559,
+      "sha256": "f3f1ee307d4f4f3c8b5705119ef3c3ff86a5e10c19e85b7c0b0b3ddc8b516618"
     },
     {
       "url": "js/audio.js",
-      "bytes": 9528,
-      "sha256": "ce579bae9683516c7cf75a7006baad05c760a77d956aa664b0a45d088f061c1a"
+      "bytes": 14126,
+      "sha256": "22b91454719b3bb17765949d7a10a948919128238ad7f9cd0cb5c82dd328e13d"
     },
     {
       "url": "js/caf.js",
@@ -130,8 +130,8 @@
     },
     {
       "url": "js/notes-bundle.js",
-      "bytes": 6548,
-      "sha256": "4e217672480c17d087b0892d3d8594b8fa73533a042a39fd1926c8e5be389f65"
+      "bytes": 7816,
+      "sha256": "7350e9dc73272b3011506fb21a1c75c0293cfb37c992a579d512f47516032a3b"
     },
     {
       "url": "js/ocr.js",
@@ -160,13 +160,13 @@
     },
     {
       "url": "js/storage.js",
-      "bytes": 64641,
-      "sha256": "389df430d84836bea76d730279e8e1d9335d201d8f4df2cd9b82277ea862144f"
+      "bytes": 64757,
+      "sha256": "9c4d2b2f4ee0e71134880c9a173ccbeec5477d4c523b6f462ecbaba23dbd6067"
     },
     {
       "url": "js/zip.js",
-      "bytes": 15422,
-      "sha256": "ed46ed3c2f1a2af398d8c14097ce2921f2cc198f5c13122545c65c318ee774f0"
+      "bytes": 18630,
+      "sha256": "b989d4947f75be266327d0215e650672ceb61d66ee6c54442d979ce9e2c8790e"
     },
     {
       "url": "manifest.webmanifest",
@@ -175,8 +175,8 @@
     },
     {
       "url": "styles.css",
-      "bytes": 10366,
-      "sha256": "cfde3949b98ca9e796f91b4f8cf2d5a7584f1664a6c38c33b449e39fe5a8672a"
+      "bytes": 11046,
+      "sha256": "922529263f8885be096ce170fec04d0130c8622e59c4f450d9f6f7700828e704"
     },
     {
       "url": "sw.js",

@@ -342,7 +342,9 @@ export async function buildArchiveBackup(plan, options = {}) {
 export async function decodeArchiveBackup(input) {
   fail(input instanceof Blob && input.size <= STORAGE_LIMITS.archiveBytes, 'Archive backup exceeds the 288 MiB limit or is unreadable. Current library is unchanged.');
   const { readZip } = await import('./zip.js');
-  const entries = await readZip(input, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 });
+  let entries;
+  try { entries = await readZip(input, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 }); }
+  catch (error) { if (error?.code === 'zip-invalid') throw new Error(error.reason); throw error; }
   const byName = new Map(entries.map(entry => [entry.name, entry.blob]));
   fail(byName.size === entries.length && byName.has('library.json'), 'Archive backup has duplicate or missing metadata. Current library is unchanged.');
   const metadata = byName.get('library.json');
