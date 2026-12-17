@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "6b40e46e44bd103e",
-  "totalBytes": 31884508,
+  "version": "6f5aa72e8586d1c1",
+  "totalBytes": 31971921,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -55,8 +55,8 @@
     },
     {
       "url": "assets/foundation-lessons.json",
-      "bytes": 86252,
-      "sha256": "66eec3698c4c6ba5df474b809d3bad11c9a1efaf67114c8368c977051e6d9d99"
+      "bytes": 82229,
+      "sha256": "8deb2be8e9dddeb3d83c48556dab7366396432a84eb1e3db83de722b04406881"
     },
     {
       "url": "assets/icon-192.png",
@@ -85,8 +85,8 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 90116,
-      "sha256": "966f90d86562dc66717a5f4caf8aac6e9f3cf3131da25f6c5dcb4679d5e71da3"
+      "bytes": 119712,
+      "sha256": "762becbff354b34d85e4fed109aec14db1a5172aae21d0f57f773e164258b614"
     },
     {
       "url": "js/audio.js",
@@ -99,19 +99,29 @@
       "sha256": "6efa5ef9d3061e9a7a5d175896826dfcafb1d5a83aa12125b16d5ed137020f88"
     },
     {
+      "url": "js/exercise-alignment.js",
+      "bytes": 10686,
+      "sha256": "9eab4ab10de19bf898c8125915a3cf8045b5c45d51865d5c8b19895113f047ae"
+    },
+    {
       "url": "js/foundation-lessons.js",
-      "bytes": 8132,
-      "sha256": "6fcb3c8c6260f0edc5443b5c6ddd23a8e858a92d8bc37e6197170874bba3f976"
+      "bytes": 8160,
+      "sha256": "fb9e95d5bb9640257e0f5ea4791330b0a72276495cc449106c585e012074976a"
+    },
+    {
+      "url": "js/import-space.js",
+      "bytes": 2056,
+      "sha256": "463320ad4688e5c8fc70ce5536df9f2b1dad969dec526a1fcbd2625ae709c408"
     },
     {
       "url": "js/import.js",
-      "bytes": 22968,
-      "sha256": "b437a7f44659c2e9871cc557f523784282669b68adbcf2e00b68fd429b276976"
+      "bytes": 32875,
+      "sha256": "0b3915b85a5fd42c11a1102475246ee747b780a0791a8372b189fa53938ce845"
     },
     {
       "url": "js/music.js",
-      "bytes": 46849,
-      "sha256": "fcd9d4ccc9dabdee30a1eb808be9dd8b3060a5865628942f967d019f6bbad4b9"
+      "bytes": 56597,
+      "sha256": "7f86f9356c79bbbdb12643c9bd7155af35478c78fbfda5014ef25aa657c95ed7"
     },
     {
       "url": "js/native-backup.js",
@@ -120,8 +130,8 @@
     },
     {
       "url": "js/notes-bundle.js",
-      "bytes": 4024,
-      "sha256": "d81de3b628a73b796d62d69f8e1f47537e6ce035f0297b65932200b63214e838"
+      "bytes": 6548,
+      "sha256": "4e217672480c17d087b0892d3d8594b8fa73533a042a39fd1926c8e5be389f65"
     },
     {
       "url": "js/ocr.js",
@@ -130,8 +140,8 @@
     },
     {
       "url": "js/recorder.js",
-      "bytes": 5485,
-      "sha256": "533eaf9d972eee689e43d9da8c4359020a6a3d15cd659195882e47718cd9e8e9"
+      "bytes": 5638,
+      "sha256": "b7e9a79757c97199f93ed02a20bb9cf08f92631af1e27f2bc0afac6e143379ce"
     },
     {
       "url": "js/shared-pdf.js",
@@ -139,14 +149,19 @@
       "sha256": "e52358988bbdbc20fabe8b6258acf1a2b9ef4d78c1134da27a09f7c0617cee39"
     },
     {
+      "url": "js/song-exercises.js",
+      "bytes": 13684,
+      "sha256": "1eacccf850f76bfa3ef552115803efa7647b7d338432df7a1446ff8a5ec82a31"
+    },
+    {
       "url": "js/source-studies.js",
-      "bytes": 8456,
-      "sha256": "b745ee176ef42ef70d91c5fd729594116d5ba44fe72d3fc1dbc5b8c3200e1fb5"
+      "bytes": 10901,
+      "sha256": "53a9789a87331fcdfc12ca5360f0438a2f856b7ee71d9434311d053e3925f613"
     },
     {
       "url": "js/storage.js",
-      "bytes": 54032,
-      "sha256": "fcc8cd02b715019ba52709cfca59c13b5af760a83f214c47898b6c81d8bb5678"
+      "bytes": 64641,
+      "sha256": "389df430d84836bea76d730279e8e1d9335d201d8f4df2cd9b82277ea862144f"
     },
     {
       "url": "js/zip.js",

@@ -1,5 +1,7 @@
 /* Local extraction only; source files are retained separately from this draft reading. */
 import { isReservedImportMetadataLine, sourceLines } from './music.js';
+import { declaredStudyConventions } from './source-studies.js';
+
 export const EXTRACTION_LIMITS = Object.freeze({ files: 20, pages: 64, fileBytes: 16 * 1024 * 1024, batchBytes: 32 * 1024 * 1024, characters: 500_000 });
 
 export function decodeSourceText(buffer) {
@@ -51,39 +53,86 @@ function normalizePitchNotation(line) {
 }
 function pitchCount(line) {
   const normalized = normalizePitchNotation(line);
-  const notes = /[.′']*[SRGMPDNsrgmpdn][123]?[.′']*(?::[0-9]+(?:\/[0-9]+)?)?/g;
+  const notes = /[.′']*[SRGMPDNsrgmpdn][123]?[.′'^_]*(?::[0-9]+(?:\/[0-9]+)?)?/g;
   const matches = [...normalized.matchAll(notes)], remainder = normalized.replace(notes, '').replace(/~[^\s]+/g, '');
-  return normalized.trim() && /^[\s|,;\-_()/\[\]:0123456789.?′']*$/.test(remainder) ? matches.length : null;
+  return normalized.trim() && /^[\s|,;\-_^()/\[\]:0123456789.?′']*$/.test(remainder) ? matches.length : null;
 }
-function musicalCount(text) {
+function readingContext(text){
+  return {...declaredStudyConventions(text),sketch:/\balapana\b/i.test(text)&&/\bunmetered\b/i.test(text)};
+}
+// Declarations on a PDF's first page apply to later pages of the same study.
+function mergeContexts(own,inherited){
+  if(!inherited)return {...own,aliases:new Map(own.aliases),conflicts:[...new Set(own.conflicts)]};
+  const aliases=new Map(inherited.aliases),conflicts=new Set([...inherited.conflicts,...own.conflicts]);
+  for(const [bare,variant] of own.aliases){
+    if(aliases.has(bare)&&aliases.get(bare)!==variant)conflicts.add(bare);
+    else aliases.set(bare,variant);
+  }
+  return {...own,aliases,conflicts:[...conflicts],upper:own.upper||inherited.upper,lower:own.lower||inherited.lower,dwell:own.dwell||inherited.dwell,slash:own.slash||inherited.slash,sketch:own.sketch||inherited.sketch};
+}
+function contextDeclarationConflicts(nativeText='',ocrText=''){
+  const native=declaredStudyConventions(nativeText),ocr=declaredStudyConventions(ocrText),conflicts=new Set([...native.conflicts,...ocr.conflicts]);
+  for(const [bare,variant] of native.aliases)if(ocr.aliases.has(bare)&&ocr.aliases.get(bare)!==variant)conflicts.add(bare);
+  return [...conflicts];
+}
+function studyActivityHints(...texts){
+  const source=texts.filter(value=>typeof value==='string').join('\n'),activities=[];
+  if(/\balapana(?:i)?\b/i.test(source))activities.push('alapana');
+  if(/\b(?:kalpana\s*swara(?:m|s)?|swarakalpana|swara\s+practice)\b/i.test(source))activities.push('kalpanaSwara');
+  return [...new Set(activities)];
+}
+function notationRow(line,context){
+  if(pitchCount(line)!==null)return line;
+  if(context.sketch&&context.dwell&&context.slash&&/^\s*Phrase sketch:/i.test(line))return line.slice(line.indexOf(':')+1);
+  const heading=recoverableHeading(line),colon=line.indexOf(':');
+  return colon>=0&&heading&&heading!==line?line.slice(colon+1):'';
+}
+function musicalCount(text, context=readingContext(text)) {
   return sourceLines(text).reduce((total, line) => {
-    const direct = pitchCount(line);
-    if (direct !== null) return total + direct;
-    const colon = line.indexOf(':'), heading = recoverableHeading(line);
-    return total + (colon >= 0 && heading && heading !== line ? pitchCount(line.slice(colon + 1)) || 0 : 0);
+    return total+(pitchCount(notationRow(line,context))||0);
   }, 0);
 }
-function pitchSequence(text){
+function pitchSequence(text, context=readingContext(text)){
  return sourceLines(text).flatMap(line=>{
-  const h=recoverableHeading(line),colon=line.indexOf(':');const row=pitchCount(line)!==null?line:colon>=0&&h&&h!==line?line.slice(colon+1):'';
+  const row=notationRow(line,context);
   if(!(pitchCount(row)>0))return [];
-  return normalizePitchNotation(row).replace(/([RGMDN])\s+([123₁₂₃])(?=\s|$)/g,'$1$2').replace(/([SRGMPDN][123₁₂₃]?)\s+(['′]+)(?=\s|$)/g,'$1$2').match(/[.]?[SRGMPDN][123₁₂₃]?['′.]*(?::[0-9]+(?:\/[0-9]+)?)?/g)??[];
+  let normalized=normalizePitchNotation(row).replace(/([RGMDN])\s+([123₁₂₃])(?=\s|$)/g,'$1$2')
+    .replace(/([SRGMPDN][123]?)\s+(['′^_]+)(?=\s|$)/g,(whole,note,mark)=>mark.includes('^')&&!context.upper||mark.includes('_')&&!context.lower?whole:note+mark);
+  normalized=normalized.replace(/\b([RGMDN])(?![123])(?=[\s'^_.|,:;]|$)/g,(whole,note)=>context.aliases.get(note)??whole);
+  // Preserve local marks as identities for comparison; never rewrite a reading
+  // into a different notation vocabulary that its declared-study parser rejects.
+  return normalized.match(/[.]?[SRGMPDN][123]?['′.^_]*(?::[0-9]+(?:\/[0-9]+)?)?/g)??[];
  }).join('|');
 }
-function splitFragmentCount(text){
+function splitFragmentCount(text, context=readingContext(text)){
  return sourceLines(text).reduce((count,line)=>{
-  const heading=recoverableHeading(line),colon=line.indexOf(':');
-  const row=pitchCount(line)!==null?line:colon>=0&&heading&&heading!==line?line.slice(colon+1):'';
+  const row=notationRow(line,context);
   if(!(pitchCount(row)>0))return count;
-  return count+row.trim().split(/\s+/).filter(t=>/^(?:[123₁₂₃]|['′.])$/.test(t)).length;
+  return count+row.trim().split(/\s+/).filter(t=>/^(?:[123₁₂₃]|['′.])$/.test(t)||t==='^'&&context.upper||t==='_'&&context.lower).length;
  },0);
 }
-export function selectPDFReading(nativeText, recognized) {
+export function selectPDFReading(nativeText, recognized, inheritedNative = '') {
   const rawReadings = { nativeText, ocrText: recognized };
-  if (!nativeText.trim()) return { text: recognized, method: 'ocr', ambiguous: false, rawReadings };
-  const ocrCount=musicalCount(recognized),nativeCount=musicalCount(nativeText),splitTie=ocrCount===nativeCount&&ocrCount>0&&splitFragmentCount(nativeText)>0&&splitFragmentCount(recognized)===0&&pitchSequence(nativeText)===pitchSequence(recognized);
-  const nativeNotes=pitchSequence(nativeText).split('|').filter(Boolean),ocrNotes=pitchSequence(recognized).split('|').filter(Boolean);
-  let kept=0;for(const candidate of ocrNotes){const wanted=nativeNotes[kept];if(!wanted)break;const a=wanted.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.]*)(?::([0-9]+(?:\/[0-9]+)?))?$/),b=candidate.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.]*)(?::([0-9]+(?:\/[0-9]+)?))?$/);if(a&&b&&a[1]===b[1]&&(!a[2]||a[2]===b[2])&&a[3]===b[3]&&(!a[4]||a[4]===b[4]))kept++;}
+  if (!nativeText.trim()) {
+    // OCR-only page: conflicting declarations still block, with or without a page-1 context.
+    const ocrOnly = mergeContexts(readingContext(recognized), inheritedNative ? readingContext(inheritedNative) : null);
+    if (ocrOnly.conflicts.length) return { text: '', method: 'unresolved', ambiguous: true, rawReadings, unresolvedActivities: ['song','alapana','kalpanaSwara'], reason: 'Conflicting source-study conventions were declared in the OCR reading. Both raw readings are retained; correct the reading before relying on the study.' };
+    return { text: recognized, method: 'ocr', ambiguous: false, rawReadings };
+  }
+  const inheritedCtx=inheritedNative?readingContext(inheritedNative):null;
+  const nativePageContext=readingContext(nativeText),nativeContext=mergeContexts(nativePageContext,inheritedCtx),ocrContext=readingContext(recognized);
+  const nativeNotation=nativeContext,ocrNotation=mergeContexts(ocrContext,inheritedCtx);
+  const ocrCount=musicalCount(recognized,ocrNotation),nativeCount=musicalCount(nativeText,nativeNotation),splitTie=ocrCount===nativeCount&&ocrCount>0&&splitFragmentCount(nativeText,nativeNotation)>0&&splitFragmentCount(recognized,ocrNotation)===0&&pitchSequence(nativeText,nativeNotation)===pitchSequence(recognized,ocrNotation);
+  const inheritedConflict=nativeContext.conflicts.length>0||ocrNotation.conflicts.length>0;
+  const changedConventions=['upper','lower','dwell','slash'].some(key=>nativePageContext[key]&&!ocrContext[key])||
+    [...nativePageContext.aliases].some(([note,variant])=>ocrContext.aliases.get(note)!==variant)||nativePageContext.conflicts.length>0||ocrContext.conflicts.length>0||inheritedConflict;
+  if(changedConventions){
+    const reason='OCR omitted or changed locally declared source-study conventions. Both raw readings are retained; correct the reading before relying on the study.';
+    if(nativeCount>0&&!nativeContext.conflicts.length&&!ocrNotation.conflicts.length)return {text:nativeText,method:'nativeText',ambiguous:false,partial:true,rawReadings,selectionReason:reason};
+    return {text:'',method:'unresolved',ambiguous:true,rawReadings,unresolvedActivities:['song','alapana','kalpanaSwara'],reason};
+  }
+  const nativeNotes=pitchSequence(nativeText,nativeNotation).split('|').filter(Boolean),ocrNotes=pitchSequence(recognized,ocrNotation).split('|').filter(Boolean);
+  let kept=0;for(const candidate of ocrNotes){const wanted=nativeNotes[kept];if(!wanted)break;const a=wanted.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.^_]*)(?::([0-9]+(?:\/[0-9]+)?))?$/),b=candidate.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.^_]*)(?::([0-9]+(?:\/[0-9]+)?))?$/);if(a&&b&&a[1]===b[1]&&(!a[2]||a[2]===b[2])&&a[3]===b[3]&&(!a[4]||a[4]===b[4]))kept++;}
   if (ocrCount < nativeCount || ocrCount===nativeCount&&!splitTie) return { text: nativeText, method: 'nativeText', ambiguous: false, rawReadings };
   // Keep a single musical reading. Recover metadata/headings, never append native music.
   const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -126,6 +175,17 @@ function kindFor(name, type) {
   if (['text/plain','text/markdown','text/csv'].includes(type) || ['txt', 'text', 'md', 'csv'].includes(ext)) return 'text';
   return 'attachment';
 }
+
+function isPageOneStudyContextCandidate(name,nativeText,ocrText,pageCount){
+  if(pageCount<2)return false;
+  const source=`${name}\n${nativeText}\n${ocrText}`;
+  if(!/\b(?:swara\s+practice|alapana)\b/i.test(source))return false;
+  const native=declaredStudyConventions(nativeText),ocr=declaredStudyConventions(ocrText);
+  if(![native,ocr].some(context=>context.aliases.size||context.upper||context.lower||context.dwell||context.slash))return false;
+  if(/^\s*Phrase sketch:/im.test(source))return false;
+  if(/six\s+columns\s+are\s+pulses\s+1\s+through\s+6/i.test(source)&&/^\s*\d{1,4}\s+[124]\s+\S+(?:\s+\S+){5,}\s*$/m.test(source))return false;
+  return true;
+}
 async function pageImage(page) {
   let viewport = page.getViewport({ scale: 1.5 });
   const limit = 8_000_000;
@@ -147,7 +207,7 @@ async function pageImage(page) {
 
 export async function extractSources(inputs, { pdfjs, ocr, signal } = {}) {
   if (!Array.isArray(inputs) || inputs.length > EXTRACTION_LIMITS.files) throw new Error('Choose at most 20 source files for extraction. Originals remain preserved.');
-  const pages = [], issues = [], files = [], readings = [];
+  const pages = [], studyContexts = [], issues = [], files = [], readings = [];
   const labelDigests = new Map();
   for (const input of inputs) {
     const name = input?.name || input?.originalName || 'Untitled source', digest = input?.sha256;
@@ -171,7 +231,7 @@ export async function extractSources(inputs, { pdfjs, ocr, signal } = {}) {
     const shortLabelCollision = validLabel && validDigest && labelDigests.get(name + '\0' + digest.slice(0, 12))?.size > 1;
     const sourceName = !validLabel ? 'Unsupported source label' : validDigest ? name + ' · revision ' + (shortLabelCollision ? digest : digest.slice(0, 12)) : name;
     const type = blob?.type || input?.type || '';
-    const file = { id: input?.id || null, originalName: name, sourceName, originalNames, aliasNames: originalNames.filter(n => n !== name), type, bytes: blob?.size || 0, sha256: digest, extractedPages: 0, method: null, status: 'retained', issues: [] };
+    const file = { id: input?.id || null, originalName: name, sourceName, originalNames, aliasNames: originalNames.filter(n => n !== name), type, bytes: blob?.size || 0, sha256: digest, extractedPages: 0, method: null, studyActivityHints: studyActivityHints(name), status: 'retained', issues: [] };
     files.push(file);
     function notice(message) { const value = sourceName + ': ' + message; issues.push(value); file.issues.push(value); }
     function append(text, pageNumber, method) {
@@ -180,17 +240,31 @@ export async function extractSources(inputs, { pdfjs, ocr, signal } = {}) {
       if (text.includes('\0')) { notice('page ' + pageNumber + ' contains unresolved null characters; no musical text was added.'); file.status = 'partial'; return; }
       totalCharacters += text.length;
       pages.push({ sourceName, originalName: name, sha256: digest, pageNumber, text, method });
+      file.studyActivityHints = [...new Set([...file.studyActivityHints, ...studyActivityHints(text)])];
       file.extractedPages++; file.method = file.method && file.method !== method ? 'mixed' : method;
       if (file.status !== 'partial') file.status = 'extracted';
+    }
+    function appendStudyContext(text, method, nativeText='', ocrText='', reading=null){
+      if(typeof text!=='string'||!text.trim()){notice('page 1 context was empty; no later study declarations were inferred. Original retained.');file.status='partial';return {stored:false,contextText:'',declarationConflicts:[]};}
+      if(!validDigest){notice('page 1 study context was not used because the exact PDF revision checksum is unavailable. Original retained.');file.status='partial';return {stored:false,contextText:'',declarationConflicts:[]};}
+      if(text.length>EXTRACTION_LIMITS.characters-totalCharacters){notice('page 1 context exceeds the 500,000-character extraction limit; no context was added. Original retained.');file.status='partial';return {stored:false,contextText:'',declarationConflicts:[]};}
+      if(text.includes('\0')){notice('page 1 context contains unresolved null characters; no study context was added. Original retained.');file.status='partial';return {stored:false,contextText:'',declarationConflicts:[]};}
+      const declarationConflicts=contextDeclarationConflicts(nativeText||text,ocrText);
+      totalCharacters+=text.length;
+      studyContexts.push({sourceName,originalName:name,sha256:digest,pageNumber:1,contextOnly:true,text,nativeText,ocrText,method,selectedMethod:reading?.method??method,ambiguous:Boolean(reading?.ambiguous),declarationConflicts,...(reading?.reason?{reason:reading.reason}:{}),...(reading?.selectionReason?{selectionReason:reading.selectionReason}:{})});
+      file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(text,nativeText,ocrText)])];
+      file.contextPages=[...new Set([...(file.contextPages??[]),1])];file.contextMethod=file.contextMethod&&file.contextMethod!==method?'mixed':method;
+      notice('page 1 supplies declarations as context for later pages of this exact PDF. It is not included as playable study notation.');
+      return {stored:true,contextText:declarationConflicts.length?'':text,declarationConflicts};
     }
     if (!validLabel) { notice('filename or aliases are empty, oversized, or contain control characters or line separators. Original retained; no text extracted.'); file.status = 'failed'; continue; }
     if (digest !== null && !validDigest) { notice('source revision checksum is invalid; no text extracted.'); file.status = 'failed'; continue; }
     if (!(blob instanceof Blob)) { notice('could not read the local file; no text extracted.'); file.status = 'failed'; continue; }
-    if (!blob.size || blob.size > EXTRACTION_LIMITS.fileBytes || blob.size > EXTRACTION_LIMITS.batchBytes - totalBytes) { notice('empty, larger than 16 MiB, or beyond the 32 MiB batch limit; no text extracted.'); file.status = 'partial'; continue; }
-    totalBytes += blob.size;
     const kind = kindFor(name, type);
     if (kind === 'unsupportedText') { notice('rich-text/HTML/office-document extraction is not supported. Original retained; paste plain note text or export a PDF/plain-text copy. Raw markup was not treated as notation.'); file.status = 'partial'; continue; }
     if (kind === 'attachment') { notice(type.startsWith('audio/') ? 'audio retained as a reference; audio-to-melody transcription is not supported.' : 'file format is not supported for text extraction. Original retained; use plain text, a PDF, or a supported image.'); continue; }
+    if (!blob.size || blob.size > EXTRACTION_LIMITS.fileBytes || blob.size > EXTRACTION_LIMITS.batchBytes - totalBytes) { notice('empty, larger than 16 MiB, or beyond the 32 MiB batch limit; no text extracted.'); file.status = 'partial'; continue; }
+    totalBytes += blob.size;
     const available = EXTRACTION_LIMITS.pages - processedPages;
     if (available <= 0) { notice('64-page extraction limit reached; no text extracted.'); file.status = 'partial'; continue; }
     try {
@@ -218,36 +292,59 @@ export async function extractSources(inputs, { pdfjs, ocr, signal } = {}) {
           const count = Math.min(document.numPages, available);
           if (count < document.numPages) { notice('only the first ' + count + ' of ' + document.numPages + ' pages fit the 64-page batch limit. Remaining pages are retained in the original.'); file.status = 'partial'; }
           processedPages += count;
+          let pageOneContextText = '';
           for (let index = 1; index <= count; index++) {
             throwIfAborted(signal);
             try {
               const page = await document.getPage(index), content = await page.getTextContent();
               const nativeText = pdfItemsText(content.items);
+              file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(name,nativeText)])];
               if (typeof ocr === 'function') {
                 try {
                   const recognized = await ocr(await pageImage(page), { sourceName, pageNumber: index, signal });
                   throwIfAborted(signal);
+                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,recognized,document.numPages);
+                  file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(recognized)])];
                   if (typeof recognized !== 'string' || !recognized.trim()) {
-                    if (nativeText) append(nativeText, index, 'nativeText');
-                    notice('page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
+                    const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
+                    if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
+                    if (nativeText&&!contextUsed&&!contextCandidate) append(nativeText, index, 'nativeText');
+                    notice(contextUsed?'page 1: rendered-page OCR found no text. Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
                   } else {
-                    const reading = selectPDFReading(nativeText, recognized);
+                    const reading = selectPDFReading(nativeText, recognized, index > 1 ? pageOneContextText : '');
+                    let rawReadingRetained=false;
                     if (nativeText.length + recognized.length <= EXTRACTION_LIMITS.characters - rawReadingCharacters) {
                       readings.push({ sourceName, originalName: name, sha256: digest, pageNumber: index, ...reading.rawReadings, selectedMethod: reading.method, ambiguous: reading.ambiguous, ...(reading.selectionReason?{selectionReason:reading.selectionReason}:{}) });
                       rawReadingCharacters += nativeText.length + recognized.length;
+                      rawReadingRetained=true;
                     } else { notice('page ' + index + ': both raw text readings exceed the 500,000-character retention limit. Original PDF retained; no partial raw reading was stored.'); file.status = 'partial'; }
-                    if (reading.ambiguous) { notice('page ' + index + ': ' + reading.reason); file.status = 'partial'; file.unresolvedActivities = [...new Set([...(file.unresolvedActivities || []), ...(reading.unresolvedActivities || [])])]; }
-                    else append(reading.text, index, reading.method);
-                    if(reading.partial){file.status='partial';file.unresolvedActivities=[...new Set([...(file.unresolvedActivities??[]),'alapana','kalpanaSwara'])];}
+                    const contextText=nativeText.trim()?nativeText:(!reading.ambiguous&&reading.method==='ocr'?reading.text:'');
+                    const contextResult=contextCandidate&&rawReadingRetained?appendStudyContext(contextText,nativeText.trim()?'nativeText':'ocr',nativeText,recognized,reading):null,contextUsed=Boolean(contextResult?.stored);
+                    if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
+                    if (reading.ambiguous) {
+                      notice('page ' + index + ': ' + reading.reason); file.status = 'partial';
+                      const pageOneContextLoss=contextUsed&&index===1&&!contextResult.declarationConflicts.length&&/^OCR omitted or changed locally declared source-study conventions/.test(reading.reason??'');
+                      if(!pageOneContextLoss)file.unresolvedActivities = [...new Set([...(file.unresolvedActivities || []), ...(reading.unresolvedActivities || [])])];
+                    }
+                    else if(!contextUsed&&!contextCandidate) append(reading.text, index, reading.method);
+                    else if(contextCandidate&&!contextUsed) file.status='partial';
+                    if(reading.partial){file.status='partial';if(!(contextUsed&&index===1))file.unresolvedActivities=[...new Set([...(file.unresolvedActivities??[]),'alapana','kalpanaSwara'])];}
                     if(reading.selectionReason)notice('page '+index+': '+reading.selectionReason);
                     notice('page ' + index + ': rendered-page OCR checked. A notation-count heuristic is not proof of correct pitches, octave marks, rhythm or complete image content.');
                   }
                 } catch (error) {
                   throwIfAborted(signal);
-                  if (nativeText) append(nativeText, index, 'nativeText');
-                  notice('page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
+                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',document.numPages);
+                  const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
+                  if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
+                  if (nativeText&&!contextUsed&&!contextCandidate) append(nativeText, index, 'nativeText');
+                  notice(contextUsed?'page 1: rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
                 }
-              } else if (nativeText) append(nativeText, index, 'nativeText');
+              } else if (nativeText) {
+                const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',document.numPages);
+                if(contextCandidate){const contextResult=appendStudyContext(nativeText,'nativeText',nativeText,'');if(contextResult.stored&&index===1)pageOneContextText=contextResult.contextText;}
+                else append(nativeText,index,'nativeText');
+              }
               else { notice('page ' + index + ' has no extractable text; scanned/vector notation needs local OCR or manual text entry. Original retained.'); file.status = 'partial'; }
               page.cleanup?.();
             } catch (error) {
@@ -270,5 +367,5 @@ export async function extractSources(inputs, { pdfjs, ocr, signal } = {}) {
     const literalText = sourceLines(p.text).map(line => isReservedImportMetadataLine(line) ? 'Literal source metadata: ' + line : line).join('\n');
     return 'Imported file: ' + p.sourceName + '\nImported page: ' + p.pageNumber + '\n' + literalText;
   }).join('\n\n');
-  return { text: preparedText, pages, issues, files, readings };
+  return { text: preparedText, pages, studyContexts, issues, files, readings };
 }

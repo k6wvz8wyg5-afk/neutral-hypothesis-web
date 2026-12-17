@@ -15,6 +15,7 @@ const plain = value => Boolean(value && typeof value === 'object' && !Array.isAr
 const validID = id => typeof id === 'string' && id.length > 0 && id.length <= 200 && !/[\u0000-\u001f]/u.test(id);
 const finite = (value, low, high) => typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
 const fail = (ok, message) => { if (!ok) throw new Error(message); };
+const cachedBytes = source => source.offline === false ? 0 : source.bytes;
 const nativeMetadataReference = value => plain(value) && value.format === 'NeutralHypothesisNativeMetadataReference';
 
 export function canonicalJSON(value) {
@@ -125,6 +126,9 @@ export function validateLesson(lesson) {
 export function validateFileRecord(file) {
   fail(plain(file) && validID(file.id) && validID(file.lessonID) && typeof file.originalName === 'string' && file.originalName && file.originalName.length <= 1024 && !/[\u0000-\u001f]/u.test(file.originalName), 'Invalid backup source metadata.');
   fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), 'Invalid source size/type/checksum; this version supports 96 MiB per file.');
+  if (file.offline !== undefined) fail(typeof file.offline === 'boolean', 'Invalid source offline status.');
+  if(file.externalLocation!==undefined)fail(typeof file.externalLocation==='string'&&file.externalLocation.length<=2048,'Invalid external source location label.');
+  if(file.offline===false)fail(!Object.hasOwn(file,'blob')&&!Object.hasOwn(file,'base64')&&!Object.hasOwn(file,'archivePath')&&file.role!=='preservedNativeMetadata','External source must have no local Blob; native metadata must stay offline.');
   if (file.originalNames !== undefined) fail(Array.isArray(file.originalNames) && file.originalNames.length <= 100 && file.originalNames.every(n => typeof n === 'string' && n.length > 0 && n.length <= 1024 && !/[\u0000-\u001f]/u.test(n)), 'Invalid backup source aliases.');
   if (file.sourceRelativePath !== undefined) fail(validSourceRelativePath(file.sourceRelativePath), 'Invalid original note source path.');
   if (file.sourceRelativePaths !== undefined) fail(Array.isArray(file.sourceRelativePaths) && file.sourceRelativePaths.length <= 100 && file.sourceRelativePaths.every(validSourceRelativePath), 'Invalid original note source paths.');
@@ -241,6 +245,25 @@ function walkReferences(value, visit, key = '') {
   if (Array.isArray(value)) value.forEach(item => walkReferences(item, visit));
   else if (plain(value)) for (const [name, child] of Object.entries(value)) walkReferences(child, visit, name);
 }
+export // Deletion scans only dependency identities. Legacy-invalid fields must not
+// prevent reducing local storage; an incomplete dependency scan still refuses.
+function collectDeletionReferences(value, visit) {
+  const stack=[{value,key:''}],seen=new WeakSet();let remaining=STORAGE_LIMITS.backupJSONNodes;
+  while(stack.length){
+    fail(--remaining>=0,'Source dependency scan exceeds its safe limit. No imports were deleted.');
+    const {value:item,key}=stack.pop();
+    if(RAW_KEYS.has(key)){
+      if(item&&typeof item==='object'&&item.format==='NeutralHypothesisNativeMetadataReference'&&typeof item.nativeMetadataFileID==='string')visit(item.nativeMetadataFileID);
+      continue;
+    }
+    if(FILE_KEYS.has(key)&&typeof item==='string'){visit(item);continue;}
+    if(FILE_ARRAY_KEYS.has(key)&&Array.isArray(item))for(const id of item)if(typeof id==='string')visit(id);
+    if(!item||typeof item!=='object'||item instanceof Blob||seen.has(item))continue;
+    seen.add(item);
+    if(Array.isArray(item)){for(const child of item)stack.push({value:child,key:''});}
+    else for(const [name,child] of Object.entries(item))if(name!=='blob')stack.push({value:child,key:name});
+  }
+}
 export function remapFileReferences(value, fileMap, lessonMap = new Map(), key = '') {
   if (RAW_KEYS.has(key)) return nativeMetadataReference(value) ? { ...cloneJSON(value), nativeMetadataFileID: fileMap.get(value.nativeMetadataFileID) || value.nativeMetadataFileID } : cloneJSON(value);
   if (FILE_KEYS.has(key)) return fileMap.get(value) || value;
@@ -258,9 +281,9 @@ export function validateImportPlanShape(plan) {
   fail(ids.size === lessons.length && histories.length <= STORAGE_LIMITS.totalHistories, 'Migration repeats a lesson ID or exceeds the history limit.');
   let total = 0, metadata = lessons.reduce((n, lesson) => n + encoder.encode(canonicalJSON(lesson)).length, 0);
   const files = plan.files.map(source => {
-    validateFileRecord(source); fail(ids.has(source.lessonID) && !fileIDs.has(source.id) && source.blob instanceof Blob && source.blob.size === source.bytes, 'Migration source is unreadable, duplicated, or has no lesson. Current library is unchanged.');
-    fileIDs.add(source.id); total += source.bytes; metadata += encoder.encode(canonicalJSON(fileMetadata(source))).length;
-    return { ...fileMetadata(source), blob: source.blob };
+    validateFileRecord(source); fail(ids.has(source.lessonID) && !fileIDs.has(source.id) && (source.offline===false||source.blob instanceof Blob && source.blob.size === source.bytes), 'Migration source is unreadable, duplicated, or has no lesson. Current library is unchanged.');
+    fileIDs.add(source.id); total += cachedBytes(source); metadata += encoder.encode(canonicalJSON(fileMetadata(source))).length;
+    return source.offline===false?fileMetadata(source):{ ...fileMetadata(source), blob: source.blob };
   });
   const byFile = new Map(files.map(f => [f.id, f]));
   for (const source of files) walkReferences(fileMetadata(source), id => { const target = byFile.get(id); fail(target && target.lessonID === source.lessonID, 'A derived media reference is absent or belongs to another lesson.'); });
@@ -282,7 +305,7 @@ export function validateImportPlanShape(plan) {
   fail(total <= STORAGE_LIMITS.batchBytes, 'Library media exceeds the 256 MiB library limit. Current library is unchanged.');
   fail(metadata <= STORAGE_LIMITS.metadataBytes, 'Library metadata/history exceeds the 16 MiB mobile-library limit. Current library is unchanged.');
   // Mirrors final backup structure, including the digest field, before writes.
-  canonicalBackupJSON({ format: FORMAT, version: 2, createdAt: '', lessons, histories, files: files.map(source => ({ ...fileMetadata(source), base64: '' })), manifestSHA256: '' });
+  canonicalBackupJSON({ format: FORMAT, version: 2, createdAt: '', lessons, histories, files: files.map(source => source.offline===false?fileMetadata(source):({ ...fileMetadata(source), base64: '' })), manifestSHA256: '' });
   return { lessons, files, histories };
 }
 // Binary archive backup keeps media as Blobs instead of embedding large Base64 strings.
@@ -294,6 +317,7 @@ export async function buildArchiveBackup(plan, options = {}) {
   let mediaBytes = 0;
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index];
+    if(source.offline===false){files.push(fileMetadata(source));continue;}
     fail(await sha256(source.blob) === source.sha256, 'Stored source integrity failed: ' + source.originalName + '. No archive backup was returned.');
     const archivePath = 'media/' + String(index).padStart(6, '0') + '.bin';
     const metadata = fileMetadata(source);
@@ -304,7 +328,7 @@ export async function buildArchiveBackup(plan, options = {}) {
   }
   const createdAt = options.createdAt ?? new Date().toISOString();
   fail(typeof createdAt === 'string' && createdAt.length <= 200, 'Invalid archive creation date.');
-  const payload = { format: ARCHIVE_FORMAT, version: 1, createdAt, lessons: [...checked.lessons].sort((a, b) => a.id.localeCompare(b.id)), histories: [...checked.histories].sort((a, b) => a.id.localeCompare(b.id)), files };
+  const payload = { format: ARCHIVE_FORMAT, version: sources.some(f=>f.offline===false)?2:1, createdAt, lessons: [...checked.lessons].sort((a, b) => a.id.localeCompare(b.id)), histories: [...checked.histories].sort((a, b) => a.id.localeCompare(b.id)), files };
   const canonical = canonicalBackupJSON(payload);
   const backup = { ...payload, manifestSHA256: await sha256(canonical) };
   const metadataBytes = encoder.encode(JSON.stringify(backup));
@@ -313,7 +337,7 @@ export async function buildArchiveBackup(plan, options = {}) {
   const { writeZip } = await import('./zip.js');
   const blob = await writeZip(entries, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 });
   fail(blob instanceof Blob && blob.size <= STORAGE_LIMITS.archiveBytes, 'Archive backup exceeds its supported size. No incomplete backup was returned.');
-  return { backup, blob, summary: { lessonCount: checked.lessons.length, fileCount: sources.length, historyCount: checked.histories.length, mediaBytes }, verification: { sourceHashesChecked: sources.length, manifestSHA256: backup.manifestSHA256, archiveBytes: blob.size, scope: 'Bounded source hashes and exact archive construction; filesystem save and physical-device restore are separate.' } };
+  return { backup, blob, summary: { lessonCount: checked.lessons.length, fileCount: sources.length, historyCount: checked.histories.length, mediaBytes, externalSourceCount:sources.filter(f=>f.offline===false).length }, verification: { externalSourceCount:sources.filter(f=>f.offline===false).length, sourceHashesChecked: sources.filter(f=>f.offline!==false).length, manifestSHA256: backup.manifestSHA256, archiveBytes: blob.size, scope: 'Bounded source hashes and exact archive construction; filesystem save and physical-device restore are separate.' } };
 }
 export async function decodeArchiveBackup(input) {
   fail(input instanceof Blob && input.size <= STORAGE_LIMITS.archiveBytes, 'Archive backup exceeds the 288 MiB limit or is unreadable. Current library is unchanged.');
@@ -325,11 +349,12 @@ export async function decodeArchiveBackup(input) {
   fail(metadata instanceof Blob && metadata.size <= STORAGE_LIMITS.archiveMetadataBytes, 'Archive metadata exceeds the 20 MiB limit. Current library is unchanged.');
   let backup;
   try { backup = JSON.parse(await metadata.text()); } catch { throw new Error('Archive metadata is not valid JSON. Current library is unchanged.'); }
-  fail(plain(backup) && backup.format === ARCHIVE_FORMAT && backup.version === 1 && typeof backup.createdAt === 'string' && backup.createdAt.length <= 200 && Array.isArray(backup.lessons) && Array.isArray(backup.histories) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed archive backup. Current library is unchanged.');
+  fail(plain(backup) && backup.format === ARCHIVE_FORMAT && [1,2].includes(backup.version) && typeof backup.createdAt === 'string' && backup.createdAt.length <= 200 && Array.isArray(backup.lessons) && Array.isArray(backup.histories) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed archive backup. Current library is unchanged.');
   const { manifestSHA256, ...payload } = backup;
   fail(await sha256(canonicalBackupJSON(payload)) === manifestSHA256, 'Archive manifest checksum failed. Current library is unchanged.');
   const names = new Set(['library.json']), files = [];
   for (const source of backup.files) {
+    if(source?.offline===false){fail(backup.version===2,'External source metadata needs archive version 2.');fail(!Object.hasOwn(source,'archivePath')&&!Object.hasOwn(source,'base64'),'External source must not contain archived media.');validateFileRecord(source);files.push(source);continue;}
     fail(plain(source) && !Object.hasOwn(source, 'base64') && typeof source.archivePath === 'string' && /^media\/[0-9]{6}\.bin$/.test(source.archivePath) && !names.has(source.archivePath), 'Invalid or repeated archive source path. Current library is unchanged.');
     names.add(source.archivePath);
     const { archivePath, ...record } = source;
@@ -359,8 +384,10 @@ function revisedLesson(next, previous) {
   if (previous && next.revision !== previous.revision) throw new Error('This lesson changed in another tab. Reopen it before saving; your draft has not replaced it.');
   const now = new Date().toISOString();
   const saved = validateLesson({ ...next, createdAt: previous?.createdAt || next.createdAt || now, updatedAt: now, revision: crypto.randomUUID() });
+  // Rebuilding disposable song-raga exercises is not a new source preparation.
+  // Source/raga/version changes still retain the entire previous snapshot.
   const changed = previous && (previous.originalText !== next.originalText || previous.sourceText !== next.sourceText ||
-    canonicalJSON(previous.phrases || []) !== canonicalJSON(next.phrases || []) || canonicalJSON(previous.profile || null) !== canonicalJSON(next.profile || null) ||
+    canonicalJSON((previous.phrases || []).filter(p=>p.songExercise!==true)) !== canonicalJSON((next.phrases || []).filter(p=>p.songExercise!==true)) || canonicalJSON(previous.profile || null) !== canonicalJSON(next.profile || null) ||
     canonicalJSON(previous.extraction || null) !== canonicalJSON(next.extraction || null) || canonicalJSON(previous.variants || []) !== canonicalJSON(next.variants || []) || previous.activeVariantID !== next.activeVariantID);
   const snapshot = changed ? validateHistory({ id: crypto.randomUUID(), lessonID: next.id, savedAt: now, snapshot: activeLesson(previous) }) : null;
   return { saved, snapshot };
@@ -369,7 +396,12 @@ async function prepareFiles(lessonID, inputs) {
   fail(validID(lessonID) && Array.isArray(inputs) && inputs.length <= STORAGE_LIMITS.filesPerBatch, 'Choose at most 20 source files in one import.');
   let total = 0; const prepared = [];
   for (const input of inputs) {
-    const blob = input instanceof Blob ? input : input?.blob; fail(blob instanceof Blob, 'A source file could not be read. No files were added.'); total += blob.size;
+    if(input?.offline===false&&!(input.blob instanceof Blob)) {
+      const record={...cloneJSON(input),id:crypto.randomUUID(),lessonID,addedAt:new Date().toISOString(),offline:false};
+      delete record.blob;
+      validateFileRecord(record);prepared.push(record);continue;
+    }
+    const blob = input instanceof Blob ? input : input?.blob; fail(blob instanceof Blob, 'A source file could not be read. No files were added.'); total += input.offline===false?0:blob.size;
     fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, 'Source files must be at most 96 MiB each and 256 MiB per library. No files were added.');
     const originalName = input.name || input.originalName || 'Untitled source';
     fail(input.originalNames === undefined || Array.isArray(input.originalNames), 'Invalid source aliases.');
@@ -379,6 +411,7 @@ async function prepareFiles(lessonID, inputs) {
     if (input.sourceRelativePath !== undefined) record.sourceRelativePath = input.sourceRelativePath;
     if (input.sourceRelativePaths !== undefined) record.sourceRelativePaths = [...input.sourceRelativePaths];
     if (input.role !== undefined) { fail(typeof input.role === 'string' && input.role.length <= 100, 'Invalid source role.'); record.role = input.role; }
+    if(input.offline===false){record.offline=false;delete record.blob;}
     validateFileRecord(record); prepared.push(record);
   }
   return prepared;
@@ -390,6 +423,7 @@ async function putSources(tx, lessonID, prepared) {
     if (identical) {
       const names = [...new Set([...(identical.originalNames || [identical.originalName]), ...(source.originalNames || [source.originalName])])]; fail(names.length <= 100, 'Too many names for identical source material. No files were added.');
       identical.originalNames = names;
+      if(identical.offline===false&&source.offline!==false){identical.blob=source.blob;delete identical.offline;}
       const paths = [...new Set([...(identical.sourceRelativePaths || []), ...(source.sourceRelativePaths || []), identical.sourceRelativePath, source.sourceRelativePath].filter(Boolean))];
       if (paths.length) { identical.sourceRelativePath ||= paths[0]; identical.sourceRelativePaths = paths; }
       validateFileRecord(identical); await request(store.put(identical)); results.push({ ...fileMetadata(identical), reused: true });
@@ -400,7 +434,8 @@ async function putSources(tx, lessonID, prepared) {
 async function checkBudget(tx) {
   const [lessons, files, histories] = await Promise.all(['lessons', 'files', 'history'].map(name => request(tx.objectStore(name).getAll())));
   fail(lessons.length <= STORAGE_LIMITS.totalLessons && files.length <= STORAGE_LIMITS.totalFiles && histories.length <= STORAGE_LIMITS.totalHistories, 'Local library exceeds its lesson/source/history count limit. No changes were saved.');
-  fail(files.reduce((total, f) => total + f.bytes, 0) <= STORAGE_LIMITS.batchBytes, 'Local library exceeds the 256 MiB source limit. No changes were saved.');
+  const mediaBytes=files.reduce((total,f)=>total+cachedBytes(f),0);
+  fail(mediaBytes<=STORAGE_LIMITS.batchBytes, `Saving would use ${(mediaBytes/1048576).toFixed(1)} MiB, exceeding the 256 MiB library limit by ${((mediaBytes-STORAGE_LIMITS.batchBytes)/1048576).toFixed(1)} MiB. No changes were saved. Open Your songs and delete an unneeded import, or reopen the existing song to update its sources instead of importing another copy.`);
   let total = 0;
   for (const record of [...lessons, ...histories, ...files.map(fileMetadata)]) { total += encoder.encode(canonicalJSON(record)).length; fail(total <= STORAGE_LIMITS.metadataBytes, 'Local metadata/history exceeds the 16 MiB limit. No changes were saved; existing material is retained.'); }
   // Validate the combined result, including remapped references, before committing it.
@@ -431,12 +466,12 @@ export async function openStore(options = {}) {
   async function viewLesson(lesson, tx) { return lesson ? { ...lesson, preparationHistoryCount: await request(tx.objectStore('history').index('lessonID').count(lesson.id)) } : null; }
   async function verifiedCurrentFiles(files) {
     const records = new Map((await all('files')).map(f => [f.id, f])), integrity = new Map();
-    for (const source of files) { const current = records.get(source.id); if (current) integrity.set(source.id, { metadata: canonicalJSON(fileMetadata(current)), valid: current.blob instanceof Blob && current.blob.size === current.bytes && await sha256(current.blob) === current.sha256 }); }
+    for (const source of files) { const current = records.get(source.id); if (current) integrity.set(source.id, { metadata: canonicalJSON(fileMetadata(current)), valid: current.offline===false||current.blob instanceof Blob && current.blob.size === current.bytes && await sha256(current.blob) === current.sha256 }); }
     return integrity;
   }
   async function commitPlan(plan) {
     const checked = validateImportPlanShape(plan);
-    for (const source of checked.files) fail(await sha256(source.blob) === source.sha256, 'Migration source checksum failed: ' + source.originalName + '. Current library is unchanged.');
+    for (const source of checked.files) if(source.offline!==false)fail(await sha256(source.blob) === source.sha256, 'Migration source checksum failed: ' + source.originalName + '. Current library is unchanged.');
     const integrity = await verifiedCurrentFiles(checked.files);
     return atomic(db, ['lessons', 'files', 'history'], async tx => {
       const ls = tx.objectStore('lessons'), fs = tx.objectStore('files'), hs = tx.objectStore('history');
@@ -471,7 +506,7 @@ export async function openStore(options = {}) {
         else { await request(ls.put(validateLesson(mapped))); result.restoredLessonIDs.push(id); }
       }
       for (const source of checked.files) {
-        const id = fileMap.get(source.id), candidate = { ...remapFileReferences(fileMetadata(source), fileMap, lessonMap), blob: source.blob, id, lessonID: lessonMap.get(source.lessonID) };
+        const id = fileMap.get(source.id), candidate = { ...remapFileReferences(fileMetadata(source), fileMap, lessonMap), ...(source.offline===false?{}:{blob:source.blob}), id, lessonID: lessonMap.get(source.lessonID) };
         if (id === source.id && currentFiles.has(id)) result.reusedFiles++;
         else { await request(fs.put(candidate)); result.restoredFiles++; }
       }
@@ -514,13 +549,14 @@ export async function openStore(options = {}) {
       fail(encoder.encode(input).length <= STORAGE_LIMITS.backupBytes, 'Backup exceeds the 64 MiB encoded mobile limit. Current library is unchanged.');
       try { backup = JSON.parse(input); } catch { throw new Error('Backup is not valid web-library JSON. Current library is unchanged.'); }
     } else backup = input;
-    fail(plain(backup) && backup.format === FORMAT && [1, 2].includes(backup.version) && Array.isArray(backup.lessons) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed web backup. Current library is unchanged.');
+    fail(plain(backup) && backup.format === FORMAT && [1, 2, 3].includes(backup.version) && Array.isArray(backup.lessons) && Array.isArray(backup.files) && /^[a-f0-9]{64}$/.test(backup.manifestSHA256 || ''), 'Unsupported or malformed web backup. Current library is unchanged.');
     const { manifestSHA256, ...payload } = backup, canonical = canonicalBackupJSON(payload);
     assertBackupEncodedSize(backup);
     fail(await sha256(canonical) === manifestSHA256, 'Backup manifest checksum failed. Current library is unchanged.');
     const files = []; let total = 0;
     for (const source of backup.files) {
-      validateFileRecord(source); total += source.bytes; fail(total <= STORAGE_LIMITS.batchBytes, 'Backup media exceeds the 256 MiB library limit. Current library is unchanged.');
+      validateFileRecord(source); total += cachedBytes(source); fail(total <= STORAGE_LIMITS.batchBytes, 'Backup media exceeds the 256 MiB library limit. Current library is unchanged.');
+      if(source.offline===false){fail(backup.version===3,'External source metadata needs web backup version 3.');fail(!Object.hasOwn(source,'base64'),'External source must not contain encoded media.');files.push(fileMetadata(source));continue;}
       const bytes = unbase64(source.base64, source.bytes); fail(await sha256(bytes) === source.sha256, 'Backup source checksum failed: ' + source.originalName + '. Current library is unchanged.');
       const { base64: ignored, ...metadata } = source; files.push({ ...metadata, blob: new Blob([bytes], { type: source.type }) });
     }
@@ -533,22 +569,59 @@ export async function openStore(options = {}) {
     // Base64 adds only ASCII characters, so empty-media metadata plus encoded
     // lengths gives the exact final JSON size before allocating media strings.
     const createdAt = new Date().toISOString();
-    const estimatedMedia = checked.files.reduce((sum, source) => sum + Math.ceil(source.bytes / 3) * 4, 0);
-    const emptyEnvelope = { format: FORMAT, version: 2, createdAt, lessons: checked.lessons, histories: checked.histories, files: checked.files.map(source => ({ ...fileMetadata(source), base64: '' })), manifestSHA256: '0'.repeat(64) };
+    const estimatedMedia = checked.files.reduce((sum, source) => sum + Math.ceil((source.offline===false?0:source.bytes) / 3) * 4, 0);
+    const emptyEnvelope = { format: FORMAT, version: 2, createdAt, lessons: checked.lessons, histories: checked.histories, files: checked.files.map(source => source.offline===false?fileMetadata(source):({ ...fileMetadata(source), base64: '' })), manifestSHA256: '0'.repeat(64) };
     const estimatedMetadata = encoder.encode(canonicalBackupJSON(emptyEnvelope)).length;
     if (estimatedMedia + estimatedMetadata > STORAGE_LIMITS.backupBytes) { const error = new Error('This library is too large for a 64 MiB JSON backup. Use the binary archive backup; no incomplete backup was returned.'); error.code = 'legacy-json-too-large'; throw error; }
     const files = [];
     for (const source of checked.files.sort((a, b) => a.id.localeCompare(b.id))) {
+      if(source.offline===false){files.push(fileMetadata(source));continue;}
       fail(await sha256(source.blob) === source.sha256, 'Stored source integrity failed: ' + source.originalName + '. No backup was returned.');
       files.push({ ...fileMetadata(source), base64: base64(new Uint8Array(await source.blob.arrayBuffer())) });
     }
-    const payload = { format: FORMAT, version: 2, createdAt, lessons: checked.lessons.sort((a, b) => a.id.localeCompare(b.id)), histories: checked.histories.sort((a, b) => a.id.localeCompare(b.id)), files };
+    const payload = { format: FORMAT, version: checked.files.some(f=>f.offline===false)?3:2, createdAt, lessons: checked.lessons.sort((a, b) => a.id.localeCompare(b.id)), histories: checked.histories.sort((a, b) => a.id.localeCompare(b.id)), files };
     const backup = { ...payload, manifestSHA256: await sha256(canonicalBackupJSON(payload)) };
     assertBackupEncodedSize(backup);
     return backup;
   }
   const api = {
+    async mediaUsage() { const files=await all('files');const byLesson={};for(const f of files)byLesson[f.lessonID]=(byLesson[f.lessonID]??0)+cachedBytes(f);return {bytes:files.reduce((n,f)=>n+cachedBytes(f),0),limit:STORAGE_LIMITS.batchBytes,byLesson}; },
     async listLessons() { const tx = transaction(db, ['lessons', 'history'], 'readonly'), done = completed(tx), lessons = await request(tx.objectStore('lessons').getAll()); const result = await Promise.all(lessons.map(l => viewLesson(l, tx))); await done; return result.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))); },
+    async deleteLesson(id, expectedRevision) {
+      fail(validID(id) && (expectedRevision===null||validID(expectedRevision)), 'Reopen this import before deleting it.');
+      return atomic(db, ['lessons', 'files', 'history'], async tx => {
+        const lessons = tx.objectStore('lessons'), lesson = await request(lessons.get(id));
+        fail(lesson, 'This import is already absent.');
+        fail((lesson.revision??null) === expectedRevision, 'This import changed in another tab. Reopen it before deleting.');
+        const survivors = (await request(lessons.getAll())).filter(l=>l.id!==id);
+        const histories = (await request(tx.objectStore('history').getAll())).filter(h=>h.lessonID!==id);
+        const survivorIDs=new Set(survivors.map(l=>l.id));
+        const survivingFiles=(await request(tx.objectStore('files').getAll())).filter(f=>f.lessonID!==id);
+        const retainedOwners = new Map();
+        for (const {item,owner} of [...survivors.map(item=>({item,owner:item.id})),...histories.map(item=>({item,owner:item.lessonID})),...survivingFiles.map(item=>({item,owner:item.lessonID}))]) {
+          collectDeletionReferences(item,fileID=>{
+            if(!retainedOwners.has(fileID)||survivorIDs.has(owner))retainedOwners.set(fileID,owner);
+          });
+        }
+        const counts = {files:0, histories:0, sharedFilesRetained:0};
+        for (const [name,key] of [['files','files'],['history','histories']]) {
+          const store = tx.objectStore(name), ids = await request(store.index('lessonID').getAllKeys(id));
+          for (const ownedID of ids) {
+            if(name==='files'&&retainedOwners.has(ownedID)) {
+              const shared=await request(store.get(ownedID));
+              fail(shared.role==='preservedNativeMetadata', 'This source is referenced by another import. No imports were deleted.');
+              const owner=retainedOwners.get(ownedID);
+              fail(survivorIDs.has(owner),'A shared source has no surviving import owner. No imports were deleted.');
+              const retained={...shared,lessonID:owner};validateFileRecord(retained);
+              await request(store.put(retained));counts.sharedFilesRetained++;
+            } else {await request(store.delete(ownedID));counts[key]++;}
+          }
+        }
+        await request(lessons.delete(id));
+        fail(!(await request(lessons.get(id)))&&await request(tx.objectStore('files').index('lessonID').count(id))===0&&await request(tx.objectStore('history').index('lessonID').count(id))===0,'Import cleanup did not complete; no partial deletion was saved.');
+        return {lessonID:id,...counts};
+      });
+    },
     async getLesson(id) { const tx = transaction(db, ['lessons', 'history'], 'readonly'), done = completed(tx), lesson = await request(tx.objectStore('lessons').get(id)); const result = await viewLesson(lesson, tx); await done; return result; },
     async getPreparationHistory(id) {
       const tx = transaction(db, ['history', 'lessons'], 'readonly'), done = completed(tx);
@@ -572,8 +645,35 @@ export async function openStore(options = {}) {
       const prepared = await prepareFiles(lessonID, inputs);
       return atomic(db, ['lessons', 'files', 'history'], async tx => { fail(await request(tx.objectStore('lessons').get(lessonID)), 'Save the lesson before attaching source files. No files were added.'); const result = await putSources(tx, lessonID, prepared); await checkBudget(tx); return result; });
     },
+    async offloadFile(lessonID,fileID,verifiedOriginalBlob,expectedRevision,beforeCommit=async()=>{}) {
+      fail(validID(lessonID)&&validID(fileID)&&validID(expectedRevision)&&verifiedOriginalBlob instanceof Blob,'Choose an independently saved original before removing its offline copy.');
+      fail(typeof beforeCommit==='function','Invalid offline storage guard.');
+      const before=await get('files',fileID);
+      fail(before&&before.lessonID===lessonID&&before.role!=='preservedNativeMetadata','This source cannot be removed from offline storage.');
+      fail(before.role!=='personalTake'&&!before.nativeTake,'Saved practice recordings must stay offline so they remain playable and included in app backups.');
+      fail(verifiedOriginalBlob.size===before.bytes&&await sha256(verifiedOriginalBlob)===before.sha256,'The selected original does not match this source; its offline copy was retained.');
+      await beforeCommit();
+      return atomic(db,['lessons','files','history'],async tx=>{
+        const lesson=await request(tx.objectStore('lessons').get(lessonID)),store=tx.objectStore('files'),current=await request(store.get(fileID));
+        fail(lesson?.revision===expectedRevision&&current&&canonicalJSON(fileMetadata(current))===canonicalJSON(fileMetadata(before)),'This import or source changed; reopen before changing offline storage.');
+        const takes=[...(lesson.takes??[]),...(lesson.nativeTakes??[])];
+        fail(!takes.some(t=>t.fileID===fileID||t.nativeFileID===fileID||t.recordingFileID===fileID||t.audioFileID===fileID||t.derivedAudioFileID===fileID||t.sha256===current.sha256),'Saved practice recordings must stay offline so they remain playable and included in app backups.');
+        const next={...fileMetadata(current),offline:false};validateFileRecord(next);await request(store.put(next));await request(tx.objectStore('lessons').put({...lesson,revision:crypto.randomUUID(),updatedAt:new Date().toISOString()}));await checkBudget(tx);return next;
+      });
+    },
+    async cacheFile(lessonID,fileID,blob,expectedRevision,beforeCommit=async()=>{}) {
+      fail(validID(lessonID)&&validID(fileID)&&validID(expectedRevision)&&blob instanceof Blob&&typeof beforeCommit==='function','Choose the original file and reopen this import before keeping it offline.');
+      const before=await get('files',fileID);fail(before&&before.lessonID===lessonID,'This source no longer belongs to the import.');
+      fail(blob.size===before.bytes&&await sha256(blob)===before.sha256,'The selected file does not match the original source; nothing was cached.');
+      await beforeCommit();
+      return atomic(db,['lessons','files','history'],async tx=>{
+        const store=tx.objectStore('files'),current=await request(store.get(fileID)),lesson=await request(tx.objectStore('lessons').get(lessonID));
+        fail(lesson?.revision===expectedRevision&&current&&canonicalJSON(fileMetadata(current))===canonicalJSON(fileMetadata(before)),'This import or source changed; reopen before caching it.');
+        const next={...current,blob:blob.slice(0,blob.size,current.type)};delete next.offline;validateFileRecord(next);await request(store.put(next));await request(tx.objectStore('lessons').put({...lesson,revision:crypto.randomUUID(),updatedAt:new Date().toISOString()}));await checkBudget(tx);return fileMetadata(next);
+      });
+    },
     async getFiles(lessonID) { return (await all('files', 'lessonID', lessonID)).sort((a, b) => String(a.addedAt || '').localeCompare(String(b.addedAt || ''))); },
-    async getBlob(fileID) { const record = await get('files', fileID); return record?.blob || null; },
+    async getBlob(fileID) { const record = await get('files', fileID); return record?.offline===false?null:record?.blob || null; },
     async requestPersistence() {
       let granted = false, estimate = null; const available = Boolean(globalThis.navigator?.storage);
       if (available) { try { granted = Boolean(await navigator.storage.persisted?.()); if (!granted && navigator.storage.persist) granted = Boolean(await navigator.storage.persist()); } catch {} try { estimate = await navigator.storage.estimate?.() || null; } catch {} }
@@ -591,10 +691,12 @@ export async function openStore(options = {}) {
       const backup = await makeBackupObject(), blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
       fail(blob.size <= STORAGE_LIMITS.backupBytes, 'Serialized backup exceeds the 64 MiB encoded mobile limit. No incomplete backup was returned.');
       const verified = await decodeBackup(blob);
-      return { backup, blob, verification: { readBack: true, manifestSHA256: verified.backup.manifestSHA256, serializedBytes: blob.size, lessonsChecked: verified.plan.lessons.length, sourcesChecked: verified.plan.files.length, historiesChecked: verified.plan.histories.length, scope: 'Serialized Blob parsed and manifest/source/shape validated; not an observed filesystem or phone restore.' } };
+      return { backup, blob, verification: { readBack: true, manifestSHA256: verified.backup.manifestSHA256, serializedBytes: blob.size, lessonsChecked: verified.plan.lessons.length, sourcesChecked: verified.plan.files.filter(f=>f.offline!==false).length, externalSourceCount:verified.plan.files.filter(f=>f.offline===false).length, historiesChecked: verified.plan.histories.length, scope: 'Serialized Blob parsed and manifest/source/shape validated; not an observed filesystem or phone restore.' } };
     },
     async importBackup(input) { return commitPlan((await decodeBackup(input)).plan); },
     async importLibrary(plan) { return commitPlan(plan); },
+    // Alias of commitPlan: this WRITES to the local stores and is not a dry-run preview.
+    // Its sole production caller is confirmRestore() in js/app.js. The name is kept because browser_qa.mjs calls store.importPreview.
     async importPreview(plan) { return commitPlan(plan); },
     close() { db.close(); },
   };

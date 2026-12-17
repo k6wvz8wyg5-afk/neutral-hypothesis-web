@@ -33,18 +33,19 @@ export async function beginCapture(metadata,{onReady,onError}={}) {
   const record={...metadata,id,createdAt,filename,mimeType,chunks:[],bytes:0,status:'recording'};
   let db;try{db=await database();const tx=db.transaction('captures','readwrite'),done=completion(tx);await request(tx.objectStore('captures').add(record));await done;}catch(error){stream.getTracks().forEach(t=>t.stop());throw error;}finally{db?.close();}
   let queue=Promise.resolve(),error=null,interrupted=false;
+  const reportedErrors=new Set();const reportError=failure=>{if(!reportedErrors.has(failure)){reportedErrors.add(failure);onError?.(failure);}};
   recorder.ondataavailable=event=>{
     if(!event.data.size)return;
     queue=queue.then(()=>updateCapture(id,current=>{
       if(current.bytes+event.data.size>MAX_BYTES||current.chunks.length>=1200)throw new Error('Recording reached this version’s capture limit. Completed chunks are retained for recovery.');
       const actualType=current.mimeType==='application/octet-stream'?(event.data.type||current.mimeType):current.mimeType;const actualName=current.filename.endsWith('.bin')&&actualType.startsWith('audio/')?current.filename.slice(0,-4)+(actualType.includes('mp4')?'.m4a':actualType.includes('webm')?'.webm':'.audio'):current.filename;return {...current,mimeType:actualType,filename:actualName,chunks:[...current.chunks,event.data],bytes:current.bytes+event.data.size,lastChunkAt:new Date().toISOString()};
-    })).catch(failure=>{error=failure;onError?.(failure);if(recorder.state!=='inactive')recorder.stop();});
+    })).catch(failure=>{error=failure;reportError(failure);if(recorder.state!=='inactive')recorder.stop();});
   };
-  recorder.onerror=event=>{error=event.error||new Error('Recording interrupted.');onError?.(error);if(recorder.state!=='inactive')recorder.stop();};
+  recorder.onerror=event=>{error=event.error||new Error('Recording interrupted.');reportError(error);if(recorder.state!=='inactive')recorder.stop();};
   recorder.onstop=async()=>{
     stream.getTracks().forEach(t=>t.stop());
     await queue;
-    try{await updateCapture(id,current=>({...current,status:error||interrupted?'interrupted':'ready',endedAt:new Date().toISOString()}));if(error)onError?.(error);else await onReady?.(id,interrupted);}catch(failure){onError?.(failure);}
+    try{await updateCapture(id,current=>({...current,status:error||interrupted?'interrupted':'ready',endedAt:new Date().toISOString()}));if(error)reportError(error);else await onReady?.(id,interrupted);}catch(failure){reportError(failure);}
   };
   try{recorder.start(1000);}catch(error){stream.getTracks().forEach(t=>t.stop());await discardEmptyCapture(id).catch(()=>{});throw error;}
   return {id,recorder,stream,stop({isInterrupted=false}={}){interrupted=isInterrupted;if(recorder.state!=='inactive')recorder.stop();}};

@@ -26,9 +26,7 @@
       ],
       "rowCount": 2,
       "firstSpeedPulses": 16,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -60,9 +58,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -107,9 +103,7 @@
           "literal": "s",
           "issue": "Possible upper-S octave typo in source; preserve literal."
         }
-      ],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      ]
     },
     {
       "family": "sarali",
@@ -148,9 +142,7 @@
           "literal": "s",
           "issue": "Plain ascent ends middle-s in source; possible upper-S typo; preserve literal."
         }
-      ],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      ]
     },
     {
       "family": "sarali",
@@ -182,9 +174,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -216,9 +206,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -250,9 +238,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -284,9 +270,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -318,9 +302,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -352,9 +334,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -386,9 +366,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -420,14 +398,12 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
       "number": 13,
-      "title": "ZigZag srgr G, gmpmP; dheergam at G, P, D; M\u2013N region",
+      "title": "ZigZag srgr G, gmpmP; dheergam at G, P, D; M–N region",
       "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com / www.karnatik.com, and Chitraveena Ravi Kiran's book.",
       "sourceNotationRows": [
         "s r g r | g , - | g m ||",
@@ -454,9 +430,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "sarali",
@@ -488,9 +462,7 @@
       ],
       "rowCount": 4,
       "firstSpeedPulses": 32,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -520,9 +492,7 @@
         {
           "issue": "Title says ascent/descent; supplied rows contain ascending only. No descent invented."
         }
-      ],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      ]
     },
     {
       "family": "janta",
@@ -572,9 +542,7 @@
       ],
       "rowCount": 10,
       "firstSpeedPulses": 80,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -654,9 +622,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -736,9 +702,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -818,9 +782,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -900,9 +862,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -982,9 +942,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -1064,9 +1022,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": null,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -1146,9 +1102,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": true,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -1228,9 +1182,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": null,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -1310,9 +1262,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "janta",
@@ -1392,9 +1342,7 @@
       ],
       "rowCount": 20,
       "firstSpeedPulses": 160,
-      "flags": [],
-      "sourceCheckbox": false,
-      "sourceCheckboxMeaning": "Original user source marker only; not app-wide completion or evidence of current mastery."
+      "flags": []
     },
     {
       "family": "dhatu",
@@ -1416,7 +1364,7 @@
         "S d n d | S n | d p ||",
         "n m p m | d p | n d || -",
         "n p d p | n d | p m ||",
-        "d m g m | p m | d p ||",
+        "d g m g | p m | d p ||",
         "d m p m | d p | m g ||",
         "p r g r | m g | p m ||",
         "p g m g | p m | g r ||",
@@ -1438,7 +1386,7 @@
         "Sdnd|Sn|dp",
         "nmpm|dp|nd||-",
         "npdp|nd|pm",
-        "dmgm|pm|dp",
+        "dgmg|pm|dp",
         "dmpm|dp|mg",
         "prgr|mg|pm",
         "pgmg|pm|gr",
@@ -1460,7 +1408,7 @@
         "SdndSndp",
         "nmpmdpnd",
         "npdpndpm",
-        "dmgmpmdp",
+        "dgmgpmdp",
         "dmpmdpmg",
         "prgrmgpm",
         "pgmgpmgr",
@@ -1922,7 +1870,7 @@
     {
       "family": "alankaram",
       "number": 8,
-      "title": "Sankeerna Jati EKA TALAM Alankaram \u00b7 Version 1",
+      "title": "Sankeerna Jati EKA TALAM Alankaram · Version 1",
       "tala": "Eka",
       "pulsesPerCycle": 9,
       "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",
@@ -1961,7 +1909,7 @@
     {
       "family": "alankaram",
       "number": 8,
-      "title": "Sankeerna Jati EKA TALAM Alankaram \u00b7 Version 2",
+      "title": "Sankeerna Jati EKA TALAM Alankaram · Version 2",
       "tala": "Eka",
       "pulsesPerCycle": 9,
       "sourceCredit": "Notation credit in supplied lesson: Rani, www.karnatic.com, and Chitraveena Ravi Kiran's book.",

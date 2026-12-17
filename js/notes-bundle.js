@@ -12,19 +12,55 @@ function linkedPath(markdownPath,target){
   for(const part of target.split('/')){if(!part||part==='.')continue;if(part==='..'){if(!parts.length)throw new Error('A note attachment link leaves its exported folder.');parts.pop();}else parts.push(part);}
   return parts.join('/');
 }
+// Parse only attachment destinations; retain the original Markdown unchanged.
+// The limit bounds malformed destinations without adding a Markdown dependency.
+function* attachmentLinks(text){
+ const prefix=/!?\[([^\]\n]*)\]\(/g;
+ for(let match;(match=prefix.exec(text));){
+  let cursor=prefix.lastIndex,target='',closed=false;
+  const limit=Math.min(text.length,cursor+32768);
+  while(cursor<limit&&/[ \t]/.test(text[cursor]))cursor++;
+  if(text[cursor]==='<'){
+   cursor++;let angleClosed=false;
+   while(cursor<limit&&!/[\r\n]/.test(text[cursor])){
+    if(text[cursor]==='>'){angleClosed=true;cursor++;break;}
+    if(text[cursor]==='\\'&&/[()<>]/.test(text[cursor+1]??'')){target+=text[cursor+1];cursor+=2;}else target+=text[cursor++];
+   }
+   if(angleClosed){while(cursor<limit&&/[ \t]/.test(text[cursor]))cursor++;if(text[cursor]===')'){closed=true;cursor++;}}
+  }else{
+   let depth=1;
+   while(cursor<limit&&!/[\r\n]/.test(text[cursor])){
+    const char=text[cursor++];
+    if(char==='\\'&&/[()]/.test(text[cursor]??'')){target+=text[cursor++];continue;}
+    if(char==='(')depth++;
+    if(char===')'&&--depth===0){closed=true;break;}
+    target+=char;
+   }
+  }
+  if(!closed)throw new Error('A note attachment link has unmatched delimiters or exceeds the supported destination length.');
+  prefix.lastIndex=cursor;yield {label:match[1],target};
+ }
+}
 export async function parseNoteEntries(entries){
   if(!Array.isArray(entries)||entries.some(e=>typeof e?.name!=='string'||!(e.blob instanceof Blob))||new Set(entries.map(e=>e.name)).size!==entries.length)throw new Error('The note package has invalid or duplicate files.');
-  const meaningful=entries.filter(e=>!e.name.split('/').some(p=>p==='__MACOSX'||p==='.DS_Store'||p.startsWith('._')));
+  const meaningful=[],excludedMetadata=[],paths=new Set(entries.map(e=>e.name));
+  for(const entry of entries){
+    const segments=entry.name.split('/'),name=segments.at(-1),header=new Uint8Array(await entry.blob.slice(0,8).arrayBuffer());
+    const dsStore=name==='.DS_Store'&&header.length===8&&header[0]===0&&header[1]===0&&header[2]===0&&header[3]===1&&String.fromCharCode(...header.slice(4))==='Bud1';
+    const siblingSegments=segments[0]==='__MACOSX'?segments.slice(1):[...segments];siblingSegments[siblingSegments.length-1]=name.slice(2);
+    const appleDouble=name.startsWith('._')&&header.length===8&&header[0]===0&&header[1]===5&&header[2]===22&&header[3]===7&&paths.has(siblingSegments.join('/'));
+    if(dsStore||appleDouble)excludedMetadata.push(entry.name);else meaningful.push(entry);
+  }
   const notes=meaningful.filter(e=>/\.md$/i.test(e.name));
   if(notes.length!==1)throw new Error('Choose a ZIP containing one exported Apple Note (.md) and its Attachments folder.');
   if(meaningful.length>STORAGE_LIMITS.filesPerBatch)throw new Error('This note exceeds the source-file count supported in one import. Split it into separate exported notes; nothing has been imported.');
   const markdown=notes[0];if(markdown.blob.size>2_000_000)throw new Error('The note text exceeds the supported 2 MB reading size.');
   const originalText=decodeSourceText(await markdown.blob.arrayBuffer()),byPath=new Map(meaningful.map(e=>[e.name,e]));
   const labels=new Map(),references=[];
-  for(const match of originalText.matchAll(/!?\[([^\]\n]*)\]\(([^)\n]+)\)/g)){
-    const path=linkedPath(markdown.name,match[2]);if(path===null)continue;
+  for(const {label,target} of attachmentLinks(originalText)){
+    const path=linkedPath(markdown.name,target);if(path===null)continue;
     if(!byPath.has(path))throw new Error('The exported note is missing an attachment: '+path+'. Export the whole note folder, not only the Markdown file.');
-    labels.set(path,match[1]);references.push({path,label:match[1]});
+    labels.set(path,label);references.push({path,label});
   }
   let total=0;
   const files=meaningful.map(entry=>{
@@ -37,9 +73,15 @@ export async function parseNoteEntries(entries){
     file.sourceRelativePath=entry.name;file.originalNames=[...new Set([name,original,entry.name])];return file;
   });
   const title=markdown.name.split('/').pop().replace(/\.md$/i,'');
-  return {title,originalText,files,summary:{fileCount:files.length,attachmentCount:files.length-1,mediaBytes:total,referencedAttachments:references.length},sourceMarkdownPath:markdown.name,issues:[]};
+  return {title,originalText,files,summary:{fileCount:files.length,attachmentCount:files.length-1,mediaBytes:total,referencedAttachments:references.length},sourceMarkdownPath:markdown.name,excludedMetadata,issues:excludedMetadata.length?['Recognized OS metadata excluded from the offline file list (retained in your original ZIP): '+excludedMetadata.join(', ')]:[]};
 }
 export async function readNotesBundle(blob){
   const entries=await readZip(blob,{maxFileBytes:STORAGE_LIMITS.fileBytes,maxTotalBytes:STORAGE_LIMITS.batchBytes,maxEntries:2000});
   return parseNoteEntries(entries);
+}
+// Textareas normalize line endings. Preserve the original spelling when the
+// displayed text has not actually been edited; changed text remains editable.
+export function retainUneditedNoteText(original,displayed){
+  const normalized=value=>value.replace(/\r\n?/g,'\n');
+  return normalized(original)===normalized(displayed)?original:displayed;
 }

@@ -13,7 +13,48 @@ export const VARISAI_CHOICES = Object.freeze([
 ]);
 const clone = value => structuredClone(value);
 const uuid = () => globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-const key = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+export const ragaIdentityKey = text => String(text).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+const key = ragaIdentityKey;
+const RAGA_ANNOTATION = /\s*\((?:(?:melakarta|melakartha|mela)[\s:#-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s+(?:melakarta|melakartha|mela)(?:\s+janyam?)?)\)\s*$/i;
+export const JAGAN_QUALIFIER_ISSUE = 'Jaganmohini has an unrecognized qualifier. Correct the raga name or choose an explicit catalog profile; original source material is retained.';
+export const explicitPathIdentityNotice = name => `The name “${name}” is not recognized in the nominal catalog. This draft uses only your explicit paths; a catalog raga identity or complete grammar is not confirmed.`;
+export function ragaIdentityInfo(name) {
+  const text=String(name??'').trim();
+  let structural=text.normalize('NFKC'), malformedWrapper=false;
+  // Remove only balanced parentheses enclosing the entire name. A leading
+  // broken wrapper still exposes its base, but cannot confer a valid qualifier.
+  while(structural.startsWith('(')||structural.startsWith(')')){
+    if(structural.startsWith(')')){malformedWrapper=true;structural=structural.slice(1).trim();continue;}
+    let depth=0,close=-1;
+    for(let i=0;i<structural.length;i++){
+      if(structural[i]==='(')depth++;
+      else if(structural[i]===')'&&--depth===0){close=i;break;}
+    }
+    if(close===structural.length-1){structural=structural.slice(1,-1).trim();continue;}
+    malformedWrapper=true;structural=structural.slice(1).trim();
+  }
+  // Establish the base before interpreting the complete suffix. Accepting only
+  // its last group would let earlier annotations contaminate the identity key.
+  const parenthesis=structural.search(/[()[\]{},:;\/|]|\s[-–—]\s/);
+  const base=(parenthesis<0?structural:structural.slice(0,parenthesis)).trim();
+  const suffix=parenthesis<0?'':structural.slice(parenthesis);
+  const baseKey=key(base),nameKey=key(structural);
+  // A name extending this constrained identity is ambiguous, not a custom
+  // alias. Keep the literal identity and require an explicit profile decision.
+  if((baseKey.startsWith('jaganmohini')&&baseKey!=='jaganmohini')||(!baseKey&&nameKey.startsWith('jaganmohini')&&nameKey!=='jaganmohini'))return {name:text,base,key:key(text),baseKey:'jaganmohini',qualification:'unrecognized'};
+  if(malformedWrapper)return {name:text,base,key:key(text),baseKey:key(base),qualification:'unrecognized'};
+  if(suffix){
+    const annotation=suffix.match(RAGA_ANNOTATION);
+    if(annotation&&annotation.index===0)return {name:text,base,key:key(base),baseKey:key(base),qualification:'recognized',melakarta:Number(annotation[1]??annotation[2])};
+    const pair=suffix.match(/^\(([^()]+)\)$/),same=pair&&key(base)===key(pair[1]);
+    return {name:text,base,key:key(same?base:structural),baseKey:key(base),qualification:same?'same-name':'unrecognized'};
+  }
+  return {name:text,base:structural,key:key(structural),baseKey:key(structural),qualification:'none'};
+}
+export function ragaIdentityName(name) {
+  const identity=ragaIdentityInfo(name);
+  return identity.qualification==='unrecognized'?identity.name:identity.base;
+}
 const label = note => note.name + (note.octave > 0 ? "'".repeat(note.octave) : '.'.repeat(-note.octave));
 const position = note => note.cents + 1200 * note.octave;
 const frequency = (note, tonic) => tonic * 2 ** (position(note) / 1200);
@@ -61,8 +102,9 @@ export function findProfile(name, catalog = []) {
   const text = String(name).trim();
   const numeric = text.match(/^(?:(?:melakarta|melakartha|mela)[\s:#-]*)?(\d{1,2})$/i);
   if (numeric) return catalog.find(p => p.melakarta === Number(numeric[1])) ?? null;
-  const annotation = text.match(/\s*\((?:(?:melakarta|melakartha|mela)[\s:#-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s+(?:melakarta|melakartha|mela)(?:\s+janyam?)?)\)\s*$/i);
-  const base = annotation ? text.slice(0, annotation.index) : text;
+  const identity = ragaIdentityInfo(text);
+  if(identity.baseKey==='jaganmohini'&&identity.qualification==='unrecognized')return null;
+  const base = ragaIdentityName(text);
   let match = catalog.find(p => key(p.name) === key(base) || (p.aliases ?? []).some(a => key(a) === key(base))) ?? null;
   if (!match && /\([^()]+\)$/.test(base)) {
     const parts = base.match(/^(.+?)\(([^()]+)\)$/);
@@ -70,14 +112,24 @@ export function findProfile(name, catalog = []) {
     const inside = parts && catalog.find(p => key(p.name) === key(parts[2]) || (p.aliases ?? []).some(a => key(a) === key(parts[2])));
     if (outside && outside === inside) match = outside;
   }
-  if (match && annotation) {
-    const parent = catalog.find(p => p.melakarta === Number(annotation[1] ?? annotation[2]));
+  if (match && identity.qualification === 'recognized') {
+    const parent = catalog.find(p => p.melakarta === identity.melakarta);
     if (!parent || (match.melakarta ? match.melakarta !== parent.melakarta : !match.swaras.every(n => parent.swaras.some(p => p.name === n.name)))) return null;
   }
   return match;
 }
-function validateProfile(profile) {
+export function ragaIdentityComparisonKey(name,catalog=[]) {
+  if(!String(name??'').trim())return '';
+  const nominal=findProfile(name,catalog);
+  if(nominal)return JSON.stringify({catalog:ragaIdentityKey(nominal.name)});
+  const parsed=ragaIdentityInfo(name);
+  return JSON.stringify({key:parsed.key,baseKey:parsed.baseKey,qualification:parsed.qualification,melakarta:parsed.melakarta??null});
+}
+export const hasUnsupportedContextRules = profile => profile?.contextRules != null && (!Array.isArray(profile.contextRules) || profile.contextRules.length > 0);
+export function validateProfile(profile) {
   if (!profile || typeof profile.name !== 'string' || !profile.name.trim() || !Array.isArray(profile.swaras) || !Array.isArray(profile.ascending) || !Array.isArray(profile.descending)) throw new Error('Save both raga paths and explicit swara variants first.');
+  const minimum = profile.minimumOctave ?? -1, maximum = profile.maximumOctave ?? 1;
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < -8 || maximum > 8 || minimum > maximum) throw new Error('Raga octave limits are invalid or ambiguous.');
   const names = new Set();
   for (const note of profile.swaras) {
     if (!(Object.hasOwn(SWARA_CENTS, note.name)) || !Number.isFinite(note.cents) || Math.abs(note.cents) > 1200 || names.has(note.name)) throw new Error('Raga pitches are invalid or ambiguous.');
@@ -88,8 +140,62 @@ function validateProfile(profile) {
     for (const note of path) if (!names.has(note.name) || !Number.isInteger(note.octave) || note.octave < (profile.minimumOctave ?? -1) || note.octave > (profile.maximumOctave ?? 1) || note.cents !== profile.swaras.find(n => n.name === note.name).cents) throw new Error('Every path note needs its declared pitch and register.');
   }
   // No web implementation of arbitrary native context-rule objects is claimed.
-  if (profile.contextRules?.length) throw new Error('This profile includes contextual restrictions that the web version cannot validate yet; preparation is stopped rather than ignoring them.');
+  if (hasUnsupportedContextRules(profile)) throw new Error('This profile includes contextual restrictions that the web version cannot validate yet; preparation is stopped rather than ignoring them.');
   return profile;
+}
+export function validateGeneratedProfile(profile) {
+  validateProfile(profile);
+  const identity = ragaIdentityInfo(profile.name);
+  if (identity.baseKey === 'jaganmohini' && identity.qualification === 'unrecognized') throw new Error(JAGAN_QUALIFIER_ISSUE);
+  if (identity.key === 'jaganmohini') {
+    if ([...profile.swaras, ...profile.ascending, ...profile.descending].some(n => /^D/i.test(n.name)) || profile.ascending.some(n => /^R/i.test(n.name))) {
+      throw new Error('Jaganmohini exercises require no Dha and no Ri in ascent. Correct these saved paths or choose the nominal catalog explicitly; source material is retained.');
+    }
+    const expectedSwaras = new Set(['S', 'R1', 'G3', 'M1', 'P', 'N3']);
+    // Mirrors the catalog Jaganmohini entry (assets/ragas.json) swara cents.
+    const JAGAN_CATALOG_CENTS = Object.freeze({ S: 0, R1: 100, G3: 400, M1: 500, P: 700, N3: 1100 });
+    const actualSwaras = new Set(profile.swaras.map(note => note.name));
+    const exactPath = (path, expected) => path.length === expected.length &&
+      path.every((note, index) => note.name === expected[index][0] && note.octave === expected[index][1]);
+    const expectedAscending = [['S', 0], ['G3', 0], ['M1', 0], ['P', 0], ['N3', 0], ['S', 1]];
+    const expectedDescending = [['S', 1], ['N3', 0], ['P', 0], ['M1', 0], ['G3', 0], ['R1', 0], ['S', 0]];
+    if (actualSwaras.size !== expectedSwaras.size || [...expectedSwaras].some(name => !actualSwaras.has(name)) ||
+        !exactPath(profile.ascending, expectedAscending) || !exactPath(profile.descending, expectedDescending)) {
+      throw new Error('Jaganmohini generated activities require the corrected catalog outline S G3 M1 P N3 S′ / S′ N3 P M1 G3 R1 S and no Dha. Correct the saved paths or select another named raga; original source material is retained.');
+    }
+    // Retained custom anchors may differ from the catalog pitch, but only by less than half a semitone:
+    // the 100-cent swara grid keeps such an anchor nearest to its intended swara (a deviation of exactly 50 is equidistant and rejected).
+    // Verified against the retained G3 386.3 anchor (deviation 13.7, accepted) and the wrong outline G3 300 / M1 600 / P 800 / N3 900 (deviations 100 and 200, rejected).
+    const JAGAN_CENTS_TOLERANCE = 50;
+    const offCatalog = profile.swaras.find(note => Math.abs(note.cents - JAGAN_CATALOG_CENTS[note.name]) >= JAGAN_CENTS_TOLERANCE);
+    if (offCatalog) {
+      const catalogCents = JAGAN_CATALOG_CENTS[offCatalog.name];
+      throw new Error(`Jaganmohini generated activities require the corrected catalog outline S G3 M1 P N3 S′ / S′ N3 P M1 G3 R1 S and no Dha. Swara ${offCatalog.name} is at ${offCatalog.cents} cents; a custom anchor must lie strictly within ${JAGAN_CENTS_TOLERANCE} cents of its catalog pitch ${catalogCents} (allowed ${catalogCents - JAGAN_CENTS_TOLERANCE} to ${catalogCents + JAGAN_CENTS_TOLERANCE}, exclusive). Correct the saved paths or select another named raga; original source material is retained.`);
+    }
+  }
+  return profile;
+}
+const ascendingRiMove = (from, to) => position(to) > position(from) && (/^R/i.test(from.name) || /^R/i.test(to.name));
+export function generatedStudyIssue(phrase, profile, repeatCount = 1) {
+  if (!phrase?.generated || !profile) return null;
+  try {
+    validateGeneratedProfile(profile);
+    if (!Array.isArray(phrase.events) || !phrase.events.length) throw new Error('This generated study has no supported events. Prepare a fresh study; original sources remain retained.');
+    const jagan = ragaIdentityInfo(profile.name).key === 'jaganmohini';
+    let previous = null, first = null;
+    const issue = 'This generated Jaganmohini study contains Dha or an ascending Ri movement. Prepare a fresh study or choose another pattern; original source material is retained.';
+    for (const event of phrase.events) {
+      if (!['pitch', 'hold'].includes(event.kind)) continue;
+      const note = event.kind === 'hold' && !Number.isFinite(event.cents) ? previous : event;
+      if (!note || !Number.isFinite(note.cents) || !Number.isInteger(note.octave)) throw new Error('This generated study has unsupported pitch metadata. Prepare a fresh study; original sources remain retained.');
+      if (note.octave < (profile.minimumOctave ?? -1) || note.octave > (profile.maximumOctave ?? 1)) throw new Error('This generated study leaves the saved raga registers. Prepare a fresh study; original sources remain retained.');
+      if (jagan && (/^D/i.test(note.name) || (previous && ascendingRiMove(previous, note)))) throw new Error(issue);
+      if (jagan && !profile.swaras.some(n => n.name === note.name && n.cents === note.cents)) throw new Error('This generated Jaganmohini study has an unsupported swara identity. Prepare a fresh study; original sources remain retained.');
+      first ??= note; previous = note;
+    }
+    if (jagan && repeatCount > 1 && first && previous && ascendingRiMove(previous, first)) throw new Error(issue);
+    return null;
+  } catch (error) { return error.message; }
 }
 export function notationTokens(text) {
   return String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean).flatMap(token => {
@@ -180,6 +286,9 @@ export function parseNotation(text, profile = null, { sourceConvention = true } 
 function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
   const fields = lines.map(field).filter(Boolean);
   const names = fields.filter(f => ragaKeys.has(f.key)).map(f => f.value);
+  if(!explicit&&!nameOverride&&names.some(name=>{const identity=ragaIdentityInfo(name);return identity.baseKey==='jaganmohini'&&identity.qualification==='unrecognized';})){
+    issues.push(JAGAN_QUALIFIER_ISSUE);return null;
+  }
   const melaLabels = fields.filter(f => melaKeys.has(f.key)).map(f => f.value);
   const sourceProfiles = names.map(n => findProfile(n, catalog));
   const melaProfiles = melaLabels.map(n => findProfile(n, catalog)).filter(p => p?.melakarta);
@@ -198,17 +307,18 @@ function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
   const noticeBypassedPaths = () => { if (fields.some(f => ascentKeys.has(f.key) || descentKeys.has(f.key))) issues.push('Selected profile override bypassed imported ascending/descending path declarations. Selected saved/catalog paths were used; original path text remains retained and any difference is unverified.'); };
   if (explicit) {
     noticeBypassedPaths();
-    if (lines.map(field).filter(Boolean).some(f => ragaKeys.has(f.key) && key(f.value) !== key(explicit.name))) issues.push('Selected explicit profile overrides imported raga metadata; source remains unverified.');
+    if (!findProfile(explicit.name, catalog)) issues.push(explicitPathIdentityNotice(explicit.name));
+    if (names.some(name=>ragaIdentityComparisonKey(name,catalog)!==ragaIdentityComparisonKey(explicit.name,catalog))) issues.push('Selected explicit profile overrides imported raga metadata; source remains unverified.');
     return clone(validateProfile(explicit));
   }
   if (nameOverride) {
     const p = findProfile(nameOverride, catalog);
     if (!p) { issues.push(`Selected raga “${nameOverride}” is not in the nominal catalog; provide explicit paths.`); return null; }
     noticeBypassedPaths();
-    if (names.some(n => findProfile(n, catalog)?.name !== p.name)) issues.push('Selected raga overrides imported metadata; compare it with your original source.');
+    if (names.some(name=>ragaIdentityComparisonKey(name,catalog)!==ragaIdentityComparisonKey(p.name,catalog))) issues.push('Selected raga overrides imported metadata; compare it with your original source.');
     return clone(validateProfile(p));
   }
-  if (new Set(names.map(n => findProfile(n, catalog)?.name ?? (key(n)||String(n).trim()))).size > 1) { issues.push('More than one raga is declared. Select the intended profile before generating exercises.'); return null; }
+  if (new Set(names.map(name=>ragaIdentityComparisonKey(name,catalog))).size > 1) { issues.push('More than one raga is declared. Select the intended profile before generating exercises.'); return null; }
   let nominal = sourceProfiles[0] ?? null;
   if (!names.length && melaLabels.length) {
     if (melaProfiles.length !== melaLabels.length || new Set(melaProfiles.map(p => p.name)).size !== 1) issues.push('Melakarta metadata is invalid or conflicting.');
@@ -233,6 +343,7 @@ function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
     if (a[0].name !== 'S' || a[0].octave !== 0 || a.at(-1).name !== 'S' || a.at(-1).octave !== 1 || d[0].name !== 'S' || d[0].octave !== 1 || d.at(-1).name !== 'S' || d.at(-1).octave !== 0) { issues.push("Declare paths from S to S' and back; unknown-raga endpoint registers are not guessed."); return null; }
     const swaras = [...new Map([...a, ...d].map(({ name, cents }) => [name, { name, cents }])).values()];
     const p = { name: names[0] ?? nominal?.name ?? 'Imported declared raga', swaras, ascending: a, descending: d, minimumOctave: -1, maximumOctave: 1, provenance: 'Explicit imported paths; nominal anchors, unconfirmed source interpretation.' };
+    if (!nominal) issues.push(explicitPathIdentityNotice(p.name));
     if (nominal && (JSON.stringify(a) !== JSON.stringify(nominal.ascending) || JSON.stringify(d) !== JSON.stringify(nominal.descending))) issues.push('Imported explicit paths differ from the named nominal outline; explicit paths are retained.');
     return validateProfile(p);
   }
@@ -242,7 +353,7 @@ function createPhrase(title, activity, events, props = {}) {
   return { id: uuid(), title, activity, events, source: 'Unconfirmed source-entry draft; nominal pitches and provisional durations.', originalNotation: events.map(e => e.kind === 'pitch' ? label(e) : e.kind === 'hold' ? '-' : '_').join(' '), generated: false, ...props };
 }
 function varisai(profile, choice, settings) {
-  validateProfile(profile);
+  validateGeneratedProfile(profile);
   const selected = VARISAI_CHOICES.find(c => c.id === choice);
   if (!selected) throw new Error('Choose a supported varisai.');
   const groups = [];
@@ -284,7 +395,10 @@ function varisai(profile, choice, settings) {
   });
   if (!events.length || events.length > 4096) throw new Error('Exercise exceeds the supported size.');
   if (settings.range && events.some(e => frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1])) throw new Error('Complete exercise is outside your selected range; no notes were folded or shortened.');
-  return createPhrase(`${profile.name} · ${selected.name}`, 'varisai', events, { generated: true, varisaiChoice: choice, boundaryIndices, bpm: settings.bpm, source: `App-generated ${selected.name} path exercise. ${selected.detail} Not a guru lesson transcription.` });
+  const phrase = createPhrase(`${profile.name} · ${selected.name}`, 'varisai', events, { generated: true, varisaiChoice: choice, boundaryIndices, bpm: settings.bpm, source: `App-generated ${selected.name} path exercise. ${selected.detail} Not a guru lesson transcription.` });
+  const issue = generatedStudyIssue(phrase, profile);
+  if (issue) throw new Error(issue);
+  return phrase;
 }
 export function getVarisaiOptions(profile, inputSettings = {}) {
   const settings = normalizedSettings(inputSettings);
@@ -320,7 +434,7 @@ function boundedIssues(issues) {
   const beginning = unique.slice(0, 239), ending = unique.slice(-16);
   return [...beginning, `${unique.length - beginning.length - ending.length} additional preparation notices are omitted from this summary. Original source is retained; complete coverage is not established.`, ...ending];
 }
-export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [] } = {}, catalog = []) {
+export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true } = {}, catalog = []) {
   if (typeof title !== 'string' || !title.trim()) throw new Error('Enter a song title.');
   if (typeof sourceText !== 'string' || new TextEncoder().encode(sourceText).length > 2_000_000) throw new Error('Prepare up to 2 MB of extracted text at a time; original files remain retained.');
   const settings = normalizedSettings(inputSettings), lines = sourceLines(sourceText), issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
@@ -422,7 +536,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (tokens.length > 4096) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: row exceeds 4096 events.`); continue; }
     const result = parseNotation(line, profile);
     if (!result.canPlay) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: ${result.issues.slice(0, 3).join(' ') || 'No pitched notes.'}`); continue; }
-    if(tokens.some(t=>[',',';','-'].includes(t)))issues.push(`${source}, line ${index+1}: punctuation convention is unconfirmed. Commas, semicolons and hyphens currently play as gaps; if your source lengthens the previous swara, use an underscore hold in the reviewed reading.`);
+    if(tokens.some(t=>[',',';','-'].includes(t)))issues.push(`${source}, line ${index+1}: punctuation convention is unconfirmed. Commas, semicolons and hyphens currently play as gaps; if your source lengthens the previous swara, use an explicit duration such as S:2 in the reviewed reading.`);
     if (result.events.some(e => e.expressions?.length)) issues.push(`${source}, line ${index + 1}: original expression marks retained; plain playback does not interpret them.`);
     if (filenameHint) issues.push(`${source}: activity label is provisional from the filename; check the actual heading.`);
     if (settings.range && result.events.some(e => e.kind === 'pitch' && (frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1]))) issues.push(`${source}, line ${index + 1}: source register extends outside preferred range; original notes were retained.`);
@@ -441,16 +555,16 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
       const events = [], boundaryIndices = [];
       rows.forEach((row, i) => { events.push(...row.events.map(e => ({ ...clone(e), id: uuid() }))); if (i < rows.length - 1) { boundaryIndices.push(events.length - 1); events.at(-1).boundary = true; } });
       const documentTitle = rows[0].documentTitle ?? document;
-      combined.push(createPhrase(`${category === 'kalpanaSwara' ? 'Kalpana swaram' : category === 'alapana' ? 'Alapana' : 'Song'} · ${documentTitle} · combined accepted rows`, category, events, { document, ...(rows[0].physicalSource ? { physicalSource: rows[0].physicalSource, logicalSource: rows[0].logicalSource, documentTitle } : {}), bpm: rows[0].bpm, freeTime: category === 'alapana', boundaryIndices, originalNotation: rows.map(p => p.originalNotation).join('\n'), source: `${documentTitle}: combined accepted source rows only, not proof of full coverage.${blocked.has(category) ? ' Some source rows need correction and are omitted from this draft.' : ''}` }));
+      combined.push(createPhrase(`${category === 'kalpanaSwara' ? 'Kalpana swaram' : category === 'alapana' ? 'Alapana' : 'Song'} · ${documentTitle} · combined accepted rows`, category, events, { document, ...(rows[0].physicalSource ? { physicalSource: rows[0].physicalSource, logicalSource: rows[0].logicalSource, documentTitle } : {}), bpm: rows[0].bpm, freeTime: category === 'alapana', boundaryIndices, originalNotation: rows.map(p => p.originalNotation).join('\n'), source: `${documentTitle}: combined accepted source rows only, not proof of full coverage.${blocked.has(category) ? ' Some source rows are unresolved and omitted from this draft.' : ''}` }));
     }
   }
   phrases.unshift(...combined);
-  if (!phrases.some(p => p.activity === 'song')) issues.push('No playable song notation found. Lyrics and audio are retained; this importer does not transcribe their melody.');
+  if (!phrases.some(p => p.activity === 'song')) issues.push('No playable song notation was prepared from this reading. Your source text and original attachments remain available for reference; lyrics and audio were not converted into melody notes.');
   if (profile) {
     const choices = getVarisaiOptions(profile, settings);
-    for (const choice of choices) { if (choice.available) phrases.push(choice.phrase); else issues.push(`${choice.name}: ${choice.reason}`); }
+    if(includeLegacyVarisais) for (const choice of choices) { if (choice.available) phrases.push(choice.phrase); else issues.push(`${choice.name}: ${choice.reason}`); }
     for (const category of ['alapana', 'kalpanaSwara']) if (!phrases.some(p => p.activity === category) && !blocked.has(category)) {
-      const choice = choices.find(c => c.id === (category === 'alapana' ? 'sarali' : 'ascendingDescending'));
+      const choice = choices.find(c => c.id === (category === 'alapana' ? 'sarali' : 'ascendingDescending') && c.available) ?? choices.find(c => c.id === 'ascendingDescending' && c.available);
       if (choice?.available) {
         const phrase = clone(choice.phrase); phrase.id = uuid(); phrase.activity = category; delete phrase.varisaiChoice;
         phrase.title = `${category === 'alapana' ? 'Alapana' : 'Kalpana swaram'} · generated path study`;
@@ -461,7 +575,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
           phrase.events = events; phrase.boundaryIndices = boundaryIndices;
         }
         phrases.push(phrase);
-      } else issues.push(`${category}: selected range does not support a complete generated study.`);
+      } else issues.push(`${category}: ${choices.find(c => c.id === (category === 'alapana' ? 'sarali' : 'ascendingDescending'))?.reason ?? 'selected range does not support a complete generated study.'}`);
     }
   }
   issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');

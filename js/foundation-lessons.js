@@ -41,7 +41,7 @@ export function foundationReference(phrase,density=1){
 }
 export const FOUNDATION_GUIDE=[
  ['Before sequences','Listen to your shruti reference and locate Sa, Pa and upper Sa. Choose a tonic and comfortable range with your teacher. First listen, then reproduce the note and listen to your own output.'],
- ['Karvai','Practise steady sustained notes before the varisais, initially without tala. The supplied lesson suggests beginning with 10–15 seconds and gradually extending a comfortable sustain; do not force a duration or breath.'],
+ ['Karvai','Practise steady sustained notes before the varisais, initially without tala. The supplied lesson sets a benchmark of at least 10–15 seconds, gradually increasing to a minute. Work within a comfortable sustain; do not force a duration or breath.'],
  ['Sruti awareness','Compare a note with Sa: higher or lower, then how far. Practise listening, judging, singing or playing, and listening to yourself separately before combining them. Deliberately begin above or below the reference and return to it.'],
  ['Small phrases','The supplied preparation examples include GM, GMP, DDP, PMG, MGR and GMGRS. Learn their pitch relationships before more elaborate sequences.'],
  ['Rendering','Practise with swara syllables, then A-kaaram; Ee-kaaram and U-kaaram are further options. The rendering choice is a prompt for your own singing. The clarinet guide remains the same pitch reference.'],
