@@ -2,13 +2,15 @@ import {findExistingNote,createNoteImportOrigin} from './import-space.js';
 import {alignImportedExercises} from './exercise-alignment.js';
 import { FOUNDATION_FAMILIES, FOUNDATION_GUIDE, foundationReference, sourceFlagText, foundationNoteLabel, repairFoundationRangeWarnings, foundationRange } from './foundation-lessons.js';
 import { openStore, sha256, STORAGE_LIMITS } from './storage.js';
-import { extractSources, decodeSourceText } from './import.js';
+import { extractSources, decodeSourceText, EXTRACTION_LIMITS } from './import.js';
 import { extractDeclaredStudies } from './source-studies.js';
 import { prepareLesson, findProfile, proposeContours, DEFAULT_SETTINGS, normalizedSettings, profileDeclarations, hasUnsupportedContextRules, generatedStudyIssue } from './music.js';
 import { ClarinetPlayer, makeTimeline, listenAction, isRepeatActivation } from './audio.js';
 import { previewNativeBackup } from './native-backup.js';
 import { recognizeLocal, stopOCR } from './ocr.js';
 import { readNotesBundle, retainUneditedNoteText, NOTE_LIMIT_TEXT, NOTE_LIMIT_NOTICE } from './notes-bundle.js';
+import { createNoteImportSession, noteProgressText, noteFailure, noteErrorMarkup, DRAFT_CONFLICT_MESSAGE } from './notes-read.js';
+import { formatBytes } from './zip.js';
 import { decodeSharedPDF, MAX_SHARED_PDF_TEXT } from './shared-pdf.js';
 import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
 
@@ -16,7 +18,9 @@ const ACTIVITIES = ['varisai', 'song', 'alapana', 'kalpanaSwara'];
 const LABELS = { varisai: 'Varisais', song: 'Song', alapana: 'Alapana', kalpanaSwara: 'Kalpana swaram' };
 const DESCRIPTIONS = { varisai: 'Begin with the raga paths, then try a pattern.', song: 'Listen to a line, follow its swaras, then practise it yourself.', alapana: 'Explore the source sketches or a clearly labelled path study.', kalpanaSwara: 'Practise the source swaras, or a clearly labelled generated study.' };
 const root = document.querySelector('#app'), player = new ClarinetPlayer();
-const state = { store: null, catalog: [], lessons: [], lesson: null, files: [], view: 'library', draft: null, retainedDraft:null,sharedPDFText:'',preview: null, offlineReady: false, offlineVersion: null,pendingVersion:null, busy: false, currentPhrase: null, backup: null, backupURL:null,backupName:'Raga-practice-backup.json', importPlan: null, recording: null, pending: [], audioURLs: [],sourceViewerReleases:new Map(),captureExports:new Map(),captureDownloads:new Map(),captureError:null, lastRenderedView: null };
+const state = { store: null, catalog: [], lessons: [], lesson: null, files: [], view: 'library', draft: null, retainedDraft:null,sharedPDFText:'',preview: null, offlineReady: false, offlineVersion: null,pendingVersion:null, busy: false, currentPhrase: null, backup: null, backupURL:null,backupName:'Raga-practice-backup.json', importPlan: null, recording: null, pending: [], audioURLs: [],sourceViewerReleases:new Map(),captureExports:new Map(),captureDownloads:new Map(),captureError:null, lastRenderedView: null, noteError: null };
+// One note import at a time (read, then analysis); new picks, Cancel and leaving the screen end it in either phase (see notes-read.js).
+const noteImports = createNoteImportSession(readNotesBundle);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const jsonClone = value => JSON.parse(JSON.stringify(value));
 const cacheName = version => 'raga-practice-'+encodeURIComponent(new URL('../',import.meta.url).pathname)+'-'+version;
@@ -61,23 +65,52 @@ function foundationControls(lesson,phrase){
 }
 const QUICK_START_NOTICE = { on: 'Quick start is on: attached PDFs, images and text files are not read, and only the note text is used. Uncheck the box to read them when you prepare the song.', off: 'Attached PDFs, images and text files will be read when you prepare the song.' };
 function notesBundleView() {
-  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Bring the whole note</div><h1>Your note and attachments, together.</h1><p class="lead">Import an exported Apple Note with its text, PDFs, images and recordings. Start from the note text, then read attached notation when you need it.</p></section><section class="card"><label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="quick-note-start" checked>Quick start from note text</label><p class="quiet small-spacer" id="quick-start-notice" role="status">${QUICK_START_NOTICE.on}</p><p class="quiet small-spacer">Selected attachments are kept offline. Notation reading is deferred while quick start is on.</p><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to 20 files, 16 MiB per file and 32 MiB total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p>${filesInput('notes-package','Choose exported note ZIP','.zip')}<p id="notes-package-progress" class="quiet small-spacer" role="status"></p><details><summary>Export from Apple Notes once</summary><ol><li>In Notes, use Share → <strong>Export as Markdown</strong>.</li><li>Save the exported folder in Files. Keep its Markdown file and <strong>Attachments</strong> folder together.</li><li>In Files, press and hold that folder and choose <strong>Compress</strong>.</li><li>Choose the resulting ZIP here.</li></ol><p>If the export is already a ZIP, choose it directly. Sharing the entire note to the PDF-only shortcut does not provide this complete package.</p></details><p class="backup-note">You choose which originals stay offline. Other originals remain in your independent Files archive; this app does not upload them. Keep the exported folder as an independent original. The current limit is ${NOTE_LIMIT_TEXT.perFile} per source file and ${NOTE_LIMIT_TEXT.libraryQuota} of source media in this library. ZIP processing accepts a ZIP up to ${NOTE_LIMIT_TEXT.zipCeiling}, with at most ${NOTE_LIMIT_TEXT.perFile} per file and ${NOTE_LIMIT_TEXT.extractedTotal} of extracted entries in total; selecting fewer offline copies does not reduce that input limit. Large-note operation still needs verification on your iPhone.</p></section></main>`;
+  return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><section class="hero"><div class="eyebrow">Bring the whole note</div><h1>Your note and attachments, together.</h1><p class="lead">Import an exported Apple Note with its text, PDFs, images and recordings. Start from the note text, then read attached notation when you need it.</p></section><section class="card"><label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="quick-note-start" checked>Quick start from note text</label><p class="quiet small-spacer" id="quick-start-notice" role="status">${QUICK_START_NOTICE.on}</p><p class="quiet small-spacer">Selected attachments are kept offline. Notation reading is deferred while quick start is on.</p><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to ${EXTRACTION_LIMITS.files} files, ${formatBytes(EXTRACTION_LIMITS.fileBytes)} per file and ${formatBytes(EXTRACTION_LIMITS.batchBytes)} total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p>${filesInput('notes-package','Choose exported note ZIP','.zip')}${noteErrorPanel()}<p id="notes-package-progress" class="quiet small-spacer" role="status"></p><button class="button secondary small-spacer" id="cancel-note-read" hidden>Cancel reading</button><details><summary>Export from Apple Notes once</summary><ol><li>In Notes, use Share → <strong>Export as Markdown</strong>.</li><li>Save the exported folder in Files. Keep its Markdown file and <strong>Attachments</strong> folder together.</li><li>In Files, press and hold that folder and choose <strong>Compress</strong>.</li><li>Choose the resulting ZIP here.</li></ol><p>If the export is already a ZIP, choose it directly. Sharing the entire note to the PDF-only shortcut does not provide this complete package.</p></details><p class="backup-note">You choose which originals stay offline. Other originals remain in your independent Files archive; this app does not upload them. Keep the exported folder as an independent original. The picked ZIP can be up to ${NOTE_LIMIT_TEXT.zipCeiling}, and the files inside it can add up to ${NOTE_LIMIT_TEXT.extractedTotal} when unpacked. Each source file can be up to ${NOTE_LIMIT_TEXT.perFile}. The offline library holds up to ${NOTE_LIMIT_TEXT.libraryQuota} of source media; choosing fewer offline copies does not reduce the ZIP limits. Large-note operation still needs verification on your iPhone.</p></section></main>`;
 }
-async function importNotesPackage(file) {
-  if(state.retainedDraft)throw new Error('Finish or discard your unfinished source draft before importing an Apple Note.');
+// Inline alert under the picker (role=alert). Cleared by a new pick, Dismiss, or navigation.
+function noteErrorPanel(){
+  const e=state.noteError;if(!e)return '';
+  return noteErrorMarkup(e);
+}
+function clearNoteError(){state.noteError=null;const stale=document.querySelector('#notes-package-error');if(stale&&typeof stale.remove==='function')stale.remove();}
+function showNoteError(error,fallbackAction){
+  if(state.view!=='notesBundle')return;
+  const failure=noteFailure(error,fallbackAction);if(failure.cancelled)return;
+  if(['zip-limit-file','zip-limit-total'].includes(failure.code)||/source-storage size/.test(failure.problem))failure.problem+=NOTE_LIMIT_NOTICE;
+  state.noteError=failure;render();
+  const panel=document.querySelector('#notes-package-error');
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches??false;
+  if(panel&&typeof panel.scrollIntoView==='function')panel.scrollIntoView({block:'center',behavior:reduced?'auto':'smooth'});
+  if(panel&&typeof panel.focus==='function')panel.focus({preventScroll:true});
+}
+// Reads the picked ZIP without busy-locking the screen, so Back to your songs stays available. Cancel, a new pick or leaving the screen ends the import in either phase.
+async function startNoteImport(file) {
+  clearNoteError();
+  // Draft conflicts keep the toast path (#notice), as before the inline alert existed.
+  if (state.retainedDraft) return toast(DRAFT_CONFLICT_MESSAGE, true);
   const quickStart=document.querySelector('#quick-note-start')?.checked??false;
-  const status=document.querySelector('#notes-package-progress');if(status)status.textContent='Reading the note and checking its attachment files…';
-  let bundle;
-  try { bundle=await readNotesBundle(file); }
-  catch (error) {
-    if (['ZIP source exceeds file limit','ZIP contents exceed total limit','This note exceeds the supported source-storage size; nothing has been imported.'].includes(error.message)) error.message += NOTE_LIMIT_NOTICE;
-    throw error;
-  }
-  bundle.noteImportOrigin=await createNoteImportOrigin(bundle);
-  const duplicate=await findExistingNote(bundle,await state.store.listLessons(),id=>state.store.getFiles(id));
+  const status=document.querySelector('#notes-package-progress'), cancel=document.querySelector('#cancel-note-read');
+  if (status) status.textContent='Reading the note…';
+  if (cancel) { cancel.hidden=false; cancel.disabled=false; }
+  const result=await noteImports.run(file,{
+    onProgress:progress=>{if(status&&state.view==='notesBundle')status.textContent=noteProgressText(progress);},
+    isOnScreen:()=>state.view==='notesBundle',
+    analyze:async bundle=>{
+      const noteImportOrigin=await createNoteImportOrigin(bundle);
+      const duplicate=await findExistingNote(bundle,await state.store.listLessons(),id=>state.store.getFiles(id));
+      return {noteImportOrigin,duplicate};
+    },
+  });
+  if (!noteImports.busy()) { if (cancel) cancel.hidden=true; if (status) status.textContent=''; }
+  if (result.status==='stale') return;
+  if (result.status==='failed') return showNoteError(result.error);
+  const {bundle,analysis}=result;
+  bundle.noteImportOrigin=analysis.noteImportOrigin;
+  const duplicate=analysis.duplicate;
   if(duplicate&&confirm(`This note is already imported as “${duplicate.title}”. Open the existing import instead of storing another copy? Your saved recordings and practice settings will be kept.`)){state.noteImport=null;await openLesson(duplicate.id);return;}
   state.noteImport={bundle,archive:file,quickStart,selectedIndexes:bundle.files.map((_,i)=>i),archiveKept:false};state.view='noteSelection';render();
 }
+
 function noteSelectionView(){
  const n=state.noteImport,selected=new Set(n.selectedIndexes??n.bundle.files.map((_,i)=>i));return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><h1>Choose what stays offline</h1><p>Keep the complete original ZIP in iCloud Drive or another Files location. The app keeps only the attachments you select; other originals can be loaded from that ZIP later.</p><p class="quiet">iCloud location and sync are controlled by Files. This app cannot verify iCloud upload or fetch files silently.</p><section class="card">${n.bundle.files.map((f,i)=>`<label class="source-file"><input style="width:auto" type="checkbox" data-offline-choice="${i}" ${selected.has(i)?'checked':''}><span>${esc(f.name)} · ${bytes(f.size)}</span></label>`).join('')}<p id="note-selection-bytes"></p><button class="button secondary" id="save-original-archive">Save original ZIP to Files</button><label class="quiet spacer"><input style="width:auto" type="checkbox" id="archive-kept" ${n.archiveKept?'checked':''}>I have kept the complete original ZIP in Files or iCloud Drive.</label><p class="quiet">Leave all selected to keep every original offline. Omitted attachments are listed as unavailable offline; your backup will contain their descriptions, not their bytes.</p><button class="button" id="start-note-practice">Continue with selected files</button></section></main>`;
 }
@@ -92,7 +125,7 @@ function updateSelectionSize(){const n=state.noteImport,selected=selectedNoteFil
 async function startSelectedNote(){
  let n=state.noteImport;const selected=new Set(selectedNoteFiles());let omitted=n.bundle.files.filter((f,i)=>!selected.has(i));
  if(omitted.length&&!n.archiveKept)throw new Error('Keep the complete original ZIP in Files or iCloud Drive, then confirm that copy before omitting attachments.');
- if(n.bundle.files.length>20)throw new Error('Choose a note with at most 20 source files in one import. Nothing was imported.');
+  if(n.bundle.files.length>STORAGE_LIMITS.filesPerBatch)throw new Error(`Choose a note with at most ${STORAGE_LIMITS.filesPerBatch} source files in one import. Nothing was imported.`);
  const files=n.bundle.files.filter((f,i)=>selected.has(i)),size=files.reduce((sum,f)=>sum+f.size,0),usage=await state.store.mediaUsage();
  if(usage.bytes+size>usage.limit)throw new Error(`Library: ${(usage.bytes/1048576).toFixed(1)} MiB used of ${NOTE_LIMIT_TEXT.libraryQuota}. This selection needs ${(size/1048576).toFixed(1)} MiB; only ${((usage.limit-usage.bytes)/1048576).toFixed(1)} MiB is free. Nothing was imported. Uncheck large attachments to keep them in your Files archive, or delete an unneeded import.`);
  const external=[];for(const f of omitted)external.push({offline:false,originalName:f.name,originalNames:f.originalNames??[f.name],type:f.type,bytes:f.size,sha256:await sha256(f),sourceRelativePath:f.sourceRelativePath,externalLocation:'User reports retaining the original archive in Files; provider location unverified'});
@@ -122,7 +155,7 @@ function importView() {
   const draft = state.draft;
   const raga = draft.ragaName || '';
   return `<main class="shell"><button class="text-button" id="cancel-import">← Your songs</button><section class="hero"><div class="eyebrow">1 · Bring your sources</div><h1>${draft.existing ? 'Prepare your song' : 'Add a song'}</h1><p class="lead">Paste the Apple Notes text, then add its PDFs or images from Files. Recordings are retained for source listening.</p></section><div class="card"><form id="source-form"><div class="field"><label for="song-title">Song title</label><input id="song-title" name="title" maxlength="500" value="${esc(draft.title)}" required autocomplete="off" placeholder="The song you want to practise"></div><div class="field"><label for="note-text">Your note</label><textarea class="note-input" id="note-text" name="text" placeholder="Raga: Mohanam&#10;Song:&#10;S R2 G3 P D2 S'">
-${esc(draft.originalText)}</textarea><small>Uppercase swaras; apostrophe for upper register, dot for lower. Unmarked notes use a provisional one-beat duration.</small></div>${filesInput('source-files', '＋ Add PDFs, images or recordings from Files', '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.text,.md,.wav,.m4a,.mp3,.aac,.ogg,.mp4', true)}<div id="chosen-files" class="source-summary">${draft.files.length ? draftFilesView() : 'Files are copied into your local library; originals stay untouched. Configured limits are 96 MiB per source file and 256 MiB of source media per library. Maximum-size mobile operation remains unqualified.'}</div><div class="field"><label for="raga-name">Raga (optional)</label><input id="raga-name" name="raga" list="raga-list" value="${esc(raga)}" placeholder="Use the raga declared in your note" autocomplete="off"><datalist id="raga-list">${state.catalog.map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist><small>Leave blank to use the note’s raga or explicit declared paths. A scale outline does not establish authentic gamakas.</small></div>${draft.existing&&state.lesson.sourceText!=null?`<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="reuse-reading" ${draft.reviewText!=null?'checked':''}>Use the saved reviewed reading; originals will not be re-read.</label>`:''}<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="use-ocr" ${draft.useOCR !== false ? 'checked' : ''}>Read scanned pages and images locally (English/transliterated text)</label><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to 20 files, 16 MiB per file and 32 MiB total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p><div class="button-row">${button('Prepare all activities', 'prepare-source', false, 'type="submit"')}${button('Cancel preparation','cancel-preparation',true,'type="button" hidden disabled')}</div><p class="quiet small-spacer" id="prepare-progress" role="status"></p></form></div><p class="backup-note">Unreadable or ambiguous notation stays a review item. Nothing is guessed from the title or lyrics.</p></main>`;
+${esc(draft.originalText)}</textarea><small>Uppercase swaras; apostrophe for upper register, dot for lower. Unmarked notes use a provisional one-beat duration.</small></div>${filesInput('source-files', '＋ Add PDFs, images or recordings from Files', '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.text,.md,.wav,.m4a,.mp3,.aac,.ogg,.mp4', true)}<div id="chosen-files" class="source-summary">${draft.files.length ? draftFilesView() : 'Files are copied into your local library; originals stay untouched. Configured limits are 96 MiB per source file and 256 MiB of source media per library. Maximum-size mobile operation remains unqualified.'}</div><div class="field"><label for="raga-name">Raga (optional)</label><input id="raga-name" name="raga" list="raga-list" value="${esc(raga)}" placeholder="Use the raga declared in your note" autocomplete="off"><datalist id="raga-list">${state.catalog.map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist><small>Leave blank to use the note’s raga or explicit declared paths. A scale outline does not establish authentic gamakas.</small></div>${draft.existing&&state.lesson.sourceText!=null?`<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="reuse-reading" ${draft.reviewText!=null?'checked':''}>Use the saved reviewed reading; originals will not be re-read.</label>`:''}<label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="use-ocr" ${draft.useOCR !== false ? 'checked' : ''}>Read scanned pages and images locally (English/transliterated text)</label><p class="quiet small-spacer">Notation extraction supports PDF, image and plain-text files: up to ${EXTRACTION_LIMITS.files} files, ${formatBytes(EXTRACTION_LIMITS.fileBytes)} per file and ${formatBytes(EXTRACTION_LIMITS.batchBytes)} total per preparation, within page and text limits. Audio is retained for listening. Review skipped or partial readings.</p><div class="button-row">${button('Prepare all activities', 'prepare-source', false, 'type="submit"')}${button('Cancel preparation','cancel-preparation',true,'type="button" hidden disabled')}</div><p class="quiet small-spacer" id="prepare-progress" role="status"></p></form></div><p class="backup-note">Unreadable or ambiguous notation stays a review item. Nothing is guessed from the title or lyrics.</p></main>`;
 }
 function issueBlock(issues, heading = 'Check before relying on these drafts', open = false) {
   const list=Array.isArray(issues)?issues:typeof issues==='string'?[issues]:[];if(!list.length)return '';
@@ -228,6 +261,7 @@ function hasCorrectedReading(){const text=state.draft?.reviewText;const unedited
 function stopForNavigation() {
   player.stop();
   if (state.recording) throw new Error('Stop and save your recording before changing screens.');
+  noteImports.cancel(); clearNoteError();
   if(['import','preview'].includes(state.view)&&state.draft){captureDraft();if(state.draft.originalText.trim()||state.draft.files.length||hasCorrectedReading()){state.retainedDraft={...state.draft};}}
 }
 async function deleteImport(id) {
@@ -292,8 +326,8 @@ async function prepareSources(overrideText = null, signal = null, {deferAttachme
   const checkCancelled=()=>{if(signal?.aborted)throw new DOMException('Preparation cancelled.','AbortError');};
   checkCancelled();
   captureDraft(); if (!state.draft.title) throw new Error('Enter a song title first.');
-  if(state.draft.files.length+(state.draft.externalSources??[]).length>20)throw new Error('Choose at most 20 source files in one import. Nothing was imported.');
-  if(state.draft.files.some(f=>(f.size??f.bytes??f.blob?.size??0)>96*1048576))throw new Error('Source files must be at most 96 MiB each. Nothing was imported.');
+  if(state.draft.files.length+(state.draft.externalSources??[]).length>STORAGE_LIMITS.filesPerBatch)throw new Error(`Choose at most ${STORAGE_LIMITS.filesPerBatch} source files in one import. Nothing was imported.`);
+  if(state.draft.files.some(f=>(f.size??f.bytes??f.blob?.size??0)>STORAGE_LIMITS.fileBytes))throw new Error(`Source files must be at most ${formatBytes(STORAGE_LIMITS.fileBytes)} each. Nothing was imported.`);
   const savedFiles = state.draft.existing ? state.files : [];
   const grouped=new Map();
   for(const input of [...savedFiles,...state.draft.files].filter(f=>f.offline!==false)){
@@ -695,7 +729,10 @@ function bindView() {
     updateSelectionSize();root.querySelectorAll('[data-offline-choice]').forEach(e=>e.addEventListener('change',updateSelectionSize));root.querySelector('#archive-kept').addEventListener('change',captureNoteSelection);
     bind('start-note-practice',()=>action(startSelectedNote));bind('save-original-archive',()=>{captureNoteSelection();saveFile(state.noteImport.archive,state.noteImport.archive.name)?.catch(e=>{if(e.name!=='AbortError')toast(e.message,true);});});
   } else if(state.view==='notesBundle'){
-    document.querySelector('#notes-package').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';if(file)action(()=>importNotesPackage(file));});
+    document.querySelector('#notes-package').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';if(file)startNoteImport(file).catch(error=>showNoteError(error));});
+    document.querySelector('#dismiss-note-error')?.addEventListener('click',clearNoteError);
+    document.querySelector('#cancel-note-read')?.addEventListener('click',()=>{noteImports.cancel();const cancel=document.querySelector('#cancel-note-read');if(cancel)cancel.hidden=true;const status=document.querySelector('#notes-package-progress');if(status)status.textContent='';toast('Cancelled. Nothing was imported.');});
+    if(state.noteError)document.querySelector('#notes-package-error')?.focus?.({preventScroll:true});
     document.querySelector('#quick-note-start')?.addEventListener('change',event=>{const notice=document.querySelector('#quick-start-notice');if(notice)notice.textContent=event.target.checked?QUICK_START_NOTICE.on:QUICK_START_NOTICE.off;});
   } else if(state.view === 'sharedPDF'){
     bind('read-shared-pdf',()=>action(readSharedPDF));

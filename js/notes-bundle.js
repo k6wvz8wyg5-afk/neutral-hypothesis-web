@@ -52,15 +52,20 @@ export async function parseNoteEntries(entries){
   if(!Array.isArray(entries)||entries.some(e=>typeof e?.name!=='string'||!(e.blob instanceof Blob))||new Set(entries.map(e=>e.name)).size!==entries.length)throw new Error('The note package has invalid or duplicate files.');
   const meaningful=[],excludedMetadata=[],paths=new Set(entries.map(e=>e.name));
   for(const entry of entries){
-    const segments=entry.name.split('/'),name=segments.at(-1),header=new Uint8Array(await entry.blob.slice(0,8).arrayBuffer());
-    const dsStore=name==='.DS_Store'&&header.length===8&&header[0]===0&&header[1]===0&&header[2]===0&&header[3]===1&&String.fromCharCode(...header.slice(4))==='Bud1';
-    const siblingSegments=segments[0]==='__MACOSX'?segments.slice(1):[...segments];siblingSegments[siblingSegments.length-1]=name.slice(2);
-    const appleDouble=name.startsWith('._')&&header.length===8&&header[0]===0&&header[1]===5&&header[2]===22&&header[3]===7&&paths.has(siblingSegments.join('/'));
-    if(dsStore||appleDouble)excludedMetadata.push(entry.name);else meaningful.push(entry);
+    const segments=entry.name.split('/'),name=segments.at(-1),header=new Uint8Array(await entry.blob.slice(0,4).arrayBuffer());
+    // Archive Utility's __MACOSX/ folder holds only resource-fork sidecars (ditto --sequesterRsrc); the whole folder is ignored.
+    const macosx=segments[0]==='__MACOSX';
+    // Finder folder-view file, ignored by name.
+    const dsStore=name==='.DS_Store';
+    // AppleDouble sidecar (._name): ignored when it has the AppleDouble magic 0x00051607 or sits beside a same-named entry.
+    const magic=header.length===4&&header[0]===0&&header[1]===5&&header[2]===22&&header[3]===7;
+    const sibling=[...segments.slice(0,-1),name.slice(2)].join('/');
+    const appleDouble=name.startsWith('._')&&(magic||paths.has(sibling));
+    if(macosx||dsStore||appleDouble)excludedMetadata.push(entry.name);else meaningful.push(entry);
   }
   const notes=meaningful.filter(e=>/\.md$/i.test(e.name));
   if(notes.length!==1)throw new Error('Choose a ZIP containing one exported Apple Note (.md) and its Attachments folder.');
-  if(meaningful.length>STORAGE_LIMITS.filesPerBatch)throw new Error('This note exceeds the source-file count supported in one import. Split it into separate exported notes; nothing has been imported.');
+  if(meaningful.length>STORAGE_LIMITS.filesPerBatch)throw new Error(`This note exceeds the ${STORAGE_LIMITS.filesPerBatch}-source-file count supported in one import. Split it into separate exported notes; nothing has been imported.`);
   const markdown=notes[0];if(markdown.blob.size>2_000_000)throw new Error('The note text exceeds the supported 2 MB reading size.');
   const originalText=decodeSourceText(await markdown.blob.arrayBuffer()),byPath=new Map(meaningful.map(e=>[e.name,e]));
   const labels=new Map(),references=[];
@@ -82,8 +87,9 @@ export async function parseNoteEntries(entries){
   const title=markdown.name.split('/').pop().replace(/\.md$/i,'');
   return {title,originalText,files,summary:{fileCount:files.length,attachmentCount:files.length-1,mediaBytes:total,referencedAttachments:references.length},sourceMarkdownPath:markdown.name,excludedMetadata,issues:excludedMetadata.length?['Recognized OS metadata excluded from the offline file list (retained in your original ZIP): '+excludedMetadata.join(', ')]:[]};
 }
-export async function readNotesBundle(blob){
-  const entries=await readZip(blob,{maxFileBytes:STORAGE_LIMITS.fileBytes,maxTotalBytes:NOTE_IMPORT_LIMITS.extractedBytes,maxArchiveBytes:NOTE_IMPORT_LIMITS.zipBytes,maxEntries:2000});
+// options.signal (AbortSignal) and options.onProgress are forwarded to readZip for cancellation and progress.
+export async function readNotesBundle(blob,options={}){
+  const entries=await readZip(blob,{maxFileBytes:STORAGE_LIMITS.fileBytes,maxTotalBytes:NOTE_IMPORT_LIMITS.extractedBytes,maxArchiveBytes:NOTE_IMPORT_LIMITS.zipBytes,maxEntries:2000,signal:options.signal,onProgress:options.onProgress});
   return parseNoteEntries(entries);
 }
 // Textareas normalize line endings. Preserve the original spelling when the

@@ -1,28 +1,88 @@
 /* Bounded ZIP32 I/O for local note bundles and binary backups. No network access. */
 // maxTotalBytes default stays at the legacy 256 MiB: with no explicit maxArchiveBytes the derived gate (maxTotalBytes + directory allowance) must stay within MAX_ARCHIVE_BYTES. Every app caller passes an explicit maxTotalBytes (notes-bundle.js, storage.js).
 const DEFAULTS = Object.freeze({maxFileBytes:96*1024*1024,maxTotalBytes:256*1024*1024,maxEntries:2000});
-const CENTRAL_LIMIT=4*1024*1024, CHUNK=1024*1024;
+const CENTRAL_LIMIT=4*1024*1024, CHUNK=1024*1024, INFLATE_YIELD_BYTES=1024*1024;
 // Largest picked ZIP file accepted (note imports). The stored-library quota (storage.js batchBytes, 256 MiB) is separate: the user chooses which originals stay offline.
 export const MAX_ARCHIVE_BYTES=512*1024*1024;
 // Largest total uncompressed size of entries in one ZIP (bounds readZip's maxTotalBytes option).
 export const MAX_EXTRACTED_BYTES=512*1024*1024;
 export const EMPTY_ZIP_MESSAGE='This file appears empty or has not finished downloading from iCloud. Download it in the Files app first, then choose it again.';
-export const INVALID_ZIP_MESSAGE='This file is not a valid ZIP archive, or its structure is corrupt. Export the note again and choose the new ZIP.';
-// Errors carry a stable code, the user-facing message, and the internal reason for diagnosis.
-export class ZipError extends Error{constructor(code,message,reason){super(message);this.name='ZipError';this.code=code;this.reason=reason;}}
+export const INVALID_ZIP_MESSAGE='This file is not a valid ZIP archive: its internal structure is damaged or not in ZIP format. Export the note again as a ZIP, then choose the new file.';
+// Must equal the joined TEXT.invalid entry below (checked in zip-limits.test.mjs).
+// Errors carry a stable code, a cause (problem), a next action, the internal reason for diagnosis, and a short technical detail (code and reason only).
+export class ZipError extends Error{
+ constructor(code,problem,action='',reason=problem,entryName){
+  super(action?`${problem} ${action}`:problem);this.name='ZipError';this.code=code;this.problem=problem;this.action=action;this.reason=reason;
+  if(entryName!==undefined)this.entryName=entryName;
+  this.technical=(code+': '+String(reason??'')).slice(0,200);
+ }
+}
+// Thrown by require() for a structural defect in the archive bytes. Only these map to zip-invalid; other exceptions are programming or environment faults.
+class StructureError extends Error{}
 // One decimal MiB (whole numbers without ".0"); KiB below 1 MiB.
 export function formatBytes(bytes){const mib=bytes/1048576;return mib<1?(bytes/1024).toFixed(1).replace(/\.0$/,'')+' KiB':mib.toFixed(1).replace(/\.0$/,'')+' MiB';}
-const require=(ok,message)=>{if(!ok)throw new Error(message);};
+// Exact bytes below 1 KiB, where formatBytes would show "0 KiB".
+const sizeText=bytes=>bytes<1024?bytes+' bytes':formatBytes(bytes);
+// User-facing text for each failure: [cause, next action]. The action is empty for cancellation.
+const TEXT=Object.freeze({
+ empty:['This file appears empty or has not finished downloading from iCloud.','Download it in the Files app first, then choose it again.'],
+ truncated:['This file is not a complete ZIP archive: its end record is missing, so it may be cut short, still downloading from iCloud, or not a ZIP at all.','In the Files app, wait for the full download to finish or export the note again, then choose the ZIP again.'],
+ invalid:['This file is not a valid ZIP archive: its internal structure is damaged or not in ZIP format.','Export the note again as a ZIP, then choose the new file.'],
+ split:['This ZIP is split across several files, which this app cannot read.','Export the note again as one single ZIP file, then choose it.'],
+ zip64:['This ZIP uses the ZIP64 format, which this app cannot read.','Compress the note folder again in Files with fewer or smaller attachments, then choose the new ZIP.'],
+ encrypted:['This ZIP is password-protected or encrypted, which this app cannot open.','Export the note again without a password, or compress the folder again in Files, then choose the new ZIP.'],
+ method:n=>[`This ZIP stores a file with compression method ${n}, which this app cannot read.`,'Compress the note folder again in Files so that it uses Deflate or Store, then choose the new ZIP.'],
+ symlink:n=>[`The ZIP contains a symbolic link (alias) "${n}", which this app cannot read.`,'Remove aliases and links from the note folder, compress the folder again, then choose the new ZIP.'],
+ unsafe:n=>[`The ZIP contains an unsafe file name: "${n}". Names cannot start with "/", contain ".." or contain control or text-direction characters.`,'Rename that file in the note folder, compress the folder again, then choose the new ZIP.'],
+ folded:(a,b)=>[`The ZIP contains two names that differ only by letter case or Unicode form: "${a}" and "${b}".`,'Rename one of them in the note folder, compress the folder again, then choose the new ZIP.'],
+ count:(found,max)=>[`This ZIP lists ${found} entries, but this app reads at most ${max}.`,'Export fewer attachments or split the note, then choose the ZIP again.'],
+ directory:['The file index of this ZIP is inconsistent: the archive may have been cut short or damaged.','Export the note again, then choose the new ZIP.'],
+ trailing:['This file has extra data after the end of the ZIP archive.','Export the note again, or compress the folder again in Files, then choose the new ZIP.'],
+ unreadable:['This file could not be read: it may have been moved, or iCloud removed its local copy.','Download it in Files and choose it again.'],
+ unexpected:['An unexpected problem occurred while reading the ZIP.','Choose the ZIP again. If it keeps happening, export the note again.'],
+ duplicate:n=>[`Two files in the ZIP have the same name: "${n}".`,'Rename one of them in the note folder, compress the folder again, then choose the new ZIP.'],
+ damaged:n=>[`The file "${n}" inside this ZIP is damaged: its checksum or size does not match.`,'Export the note again, compress the folder again, then choose the new ZIP.'],
+ memory:['There is not enough memory on this device to read this note.','Close other tabs and apps and try again; or tick Quick start from note text and import a smaller note; or export the note without its large attachments.'],
+ storage:['Device storage is full, so this note could not be read.','Free space on this device, or open Your songs and tap Delete on a song you no longer need, then choose the ZIP again.'],
+ cancelled:['Cancelled.',''],
+ interrupted:['Reading this file was interrupted by the browser or the device.','Choose the ZIP again. If it keeps happening, close other tabs and apps first.'],
+ limitFile:(bytes,n)=>[`One file in this ZIP is larger than ${sizeText(bytes)}: "${n}".`,'Remove or shrink that attachment in the note folder, compress the folder again, then choose the new ZIP.'],
+ limitTotal:bytes=>[`The files in this ZIP add up to more than ${sizeText(bytes)} when unpacked.`,'Remove some attachments from the note folder, compress the folder again, then choose the new ZIP.'],
+});
+function fail(code,[problem,action=''],reason,entryName){return new ZipError(code,problem,action,reason,entryName);}
+// Names shown in messages: control characters replaced, long names shortened to about 60 characters.
+// Also hides C1 controls and bidi override/isolate marks, which would otherwise change how the name is displayed.
+const UNSAFE_CHARS=/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+function shortName(name){const clean=String(name).replace(new RegExp(UNSAFE_CHARS.source,'g'),'?');return clean.length>60?clean.slice(0,59)+'…':clean;}
+function report(ctx,step,index=0,count=0){ctx?.onProgress?.({step,index,count});}
+function abortError(){return new DOMException('Cancelled.','AbortError');}
+// Yields to the event loop so the page can repaint and handle input between entries.
+export function yieldToEventLoop(){return new Promise(resolve=>{if(typeof MessageChannel!=='function'){setTimeout(resolve,0);return;}const channel=new MessageChannel();channel.port1.onmessage=()=>{channel.port1.close();resolve();};channel.port2.postMessage(0);});}
+async function checkpoint(ctx){if(ctx?.signal?.aborted)throw abortError();await yieldToEventLoop();if(ctx?.signal?.aborted)throw abortError();}
+const require=(ok,message)=>{if(!ok)throw new StructureError(message);};
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 function updateCRC(crc,bytes){for(const byte of bytes)crc=crcTable[(crc^byte)&255]^(crc>>>8);return crc>>>0;}
-async function blobCRC(blob){let crc=0xffffffff;for(let offset=0;offset<blob.size;offset+=CHUNK)crc=updateCRC(crc,new Uint8Array(await blob.slice(offset,offset+CHUNK).arrayBuffer()));return (crc^0xffffffff)>>>0;}
-const limitRequire=(ok,message)=>{if(!ok)throw new ZipError('zip-limit-option',message,message);};
+async function blobCRC(blob,ctx){let crc=0xffffffff;for(let offset=0;offset<blob.size;offset+=CHUNK){await checkpoint(ctx);crc=updateCRC(crc,new Uint8Array(await blob.slice(offset,offset+CHUNK).arrayBuffer()));}return (crc^0xffffffff)>>>0;}
+async function bytesCRC(bytes,ctx){let crc=0xffffffff;for(let offset=0;offset<bytes.length;offset+=CHUNK){await checkpoint(ctx);crc=updateCRC(crc,bytes.subarray(offset,offset+CHUNK));}return (crc^0xffffffff)>>>0;}
+const limitRequire=(ok,message)=>{if(!ok)throw new ZipError('zip-limit-option',message,'',message);};
 function limits(options){const result={...DEFAULTS,...options};for(const name of Object.keys(DEFAULTS))limitRequire(Number.isSafeInteger(result[name])&&result[name]>0&&result[name]<=0xfffffffe,'Invalid ZIP limit: '+name);limitRequire(result.maxFileBytes<=DEFAULTS.maxFileBytes&&result.maxTotalBytes<=MAX_EXTRACTED_BYTES&&result.maxEntries<=2001,'ZIP limits exceed supported bounds');
  // Without an explicit maxArchiveBytes, keep the historical gate (maxTotalBytes + directory allowance) so existing callers are unchanged.
  if(result.maxArchiveBytes===undefined)result.maxArchiveBytes=result.maxTotalBytes+CENTRAL_LIMIT+result.maxEntries*128;limitRequire(Number.isSafeInteger(result.maxArchiveBytes)&&result.maxArchiveBytes>0&&result.maxArchiveBytes<=MAX_ARCHIVE_BYTES,'ZIP limits exceed supported bounds');return result;}
-function pathName(name){require(typeof name==='string'&&name.length>0&&name.length<=4096&&!/[\\\u0000-\u001f\u007f]/.test(name)&&!name.startsWith('/')&&!/^[A-Za-z]:/.test(name),'Unsafe ZIP path');const parts=name.replace(/\/$/,'').split('/');require(parts.every(part=>part!==''&&part!=='.'&&part!=='..'),'Unsafe ZIP path');return name;}
-function extraSafe(bytes){const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let offset=0;while(offset<bytes.length){require(offset+4<=bytes.length,'Malformed ZIP extra field');const id=view.getUint16(offset,true),length=view.getUint16(offset+2,true);require(offset+4+length<=bytes.length,'Malformed ZIP extra field');require(id!==1,'ZIP64 archives are not supported');offset+=4+length;}}
-function decodeName(bytes,flags){if(!(flags&0x800))require(bytes.every(byte=>byte<128),'Legacy non-UTF8 ZIP names are unsupported; create a Unicode ZIP');return pathName(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}
+function pathName(name){require(typeof name==='string'&&name.length>0&&name.length<=4096&&!/[\\\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(name)&&!name.startsWith('/')&&!/^[A-Za-z]:/.test(name),'Unsafe ZIP path');const parts=name.replace(/\/$/,'').split('/');require(parts.every(part=>part!==''&&part!=='.'&&part!=='..'),'Unsafe ZIP path');return name;}
+// Path checks for names read from an archive. The same checks as pathName, with a classified failure.
+function checkedName(text){try{return pathName(text);}catch{throw fail('zip-unsafe-name',TEXT.unsafe(shortName(text)),'Unsafe ZIP path',shortName(text));}}
+function extraSafe(bytes){const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let offset=0;while(offset<bytes.length){require(offset+4<=bytes.length,'Malformed ZIP extra field');const id=view.getUint16(offset,true),length=view.getUint16(offset+2,true);require(offset+4+length<=bytes.length,'Malformed ZIP extra field');if(id===1)throw fail('zip-zip64',TEXT.zip64,'ZIP64 extra field is not supported');offset+=4+length;}}
+// Code page 437 (the ZIP specification's encoding for names without flag 0x800), high half 0x80-0xFF.
+const CP437_HIGH="\u00c7\u00fc\u00e9\u00e2\u00e4\u00e0\u00e5\u00e7\u00ea\u00eb\u00e8\u00ef\u00ee\u00ec\u00c4\u00c5\u00c9\u00e6\u00c6\u00f4\u00f6\u00f2\u00fb\u00f9\u00ff\u00d6\u00dc\u00a2\u00a3\u00a5\u20a7\u0192\u00e1\u00ed\u00f3\u00fa\u00f1\u00d1\u00aa\u00ba\u00bf\u2310\u00ac\u00bd\u00bc\u00a1\u00ab\u00bb\u2591\u2592\u2593\u2502\u2524\u2561\u2562\u2556\u2555\u2563\u2551\u2557\u255d\u255c\u255b\u2510\u2514\u2534\u252c\u251c\u2500\u253c\u255e\u255f\u255a\u2554\u2569\u2566\u2560\u2550\u256c\u2567\u2568\u2564\u2565\u2559\u2558\u2552\u2553\u256b\u256a\u2518\u250c\u2588\u2584\u258c\u2590\u2580\u03b1\u00df\u0393\u03c0\u03a3\u03c3\u00b5\u03c4\u03a6\u0398\u03a9\u03b4\u221e\u03c6\u03b5\u2229\u2261\u00b1\u2265\u2264\u2320\u2321\u00f7\u2248\u00b0\u2219\u00b7\u221a\u207f\u00b2\u25a0\u00a0";
+function cp437(bytes){let text='';for(const byte of bytes)text+=byte<128?String.fromCharCode(byte):CP437_HIGH[byte-128];return text;}
+// Flag 0x800 set: strict UTF-8 as before. Flag clear: valid UTF-8 is accepted; other bytes decode as CP437.
+function decodeName(bytes,flags){
+ let text;
+ const strict=()=>{try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new StructureError('Invalid UTF-8 ZIP name');}};
+ if(flags&0x800)text=strict();
+ else{try{text=strict();}catch{text=cp437(bytes);}}
+ return checkedName(text);
+}
 function bytesEqual(a,b){return a.length===b.length&&a.every((v,i)=>v===b[i]);}
 function huffman(lengths){
  const counts=new Uint16Array(16);let max=0;for(const length of lengths){require(Number.isInteger(length)&&length>=0&&length<=15,'Invalid DEFLATE code length');if(length){counts[length]++;max=Math.max(max,length);}}
@@ -36,15 +96,15 @@ const LENGTH_BASE=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99
 const LENGTH_EXTRA=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
 const DIST_BASE=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
 const DIST_EXTRA=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
-/* Fallback never allocates more output than the directory's already bounded size. */
-export function inflateRawBounded(input,expectedSize){
+/* Fallback decoder as a generator: it pauses after about every 1 MiB of output so the async caller can yield. Output is identical to the synchronous wrapper. */
+function* inflateSteps(input,expectedSize){
  require(input instanceof Uint8Array&&Number.isSafeInteger(expectedSize)&&expectedSize>=0&&expectedSize<=DEFAULTS.maxFileBytes,'Invalid bounded DEFLATE input');
- const output=new Uint8Array(expectedSize);let bit=0,position=0;
+ const output=new Uint8Array(expectedSize);let bit=0,position=0,nextYield=INFLATE_YIELD_BYTES;
  const read=count=>{require(bit+count<=input.length*8,'Truncated DEFLATE data');let value=0;for(let i=0;i<count;i++,bit++)value|=((input[bit>>>3]>>>(bit&7))&1)<<i;return value;};
- const decode=tree=>{require(tree!==null,'Missing DEFLATE tree');let code=0;for(let length=1;length<=tree.max;length++){code|=read(1)<<(length-1);const symbol=tree.maps[length].get(code);if(symbol!==undefined)return symbol;}throw new Error('Invalid DEFLATE symbol');};
+ const decode=tree=>{require(tree!==null,'Missing DEFLATE tree');let code=0;for(let length=1;length<=tree.max;length++){code|=read(1)<<(length-1);const symbol=tree.maps[length].get(code);if(symbol!==undefined)return symbol;}throw new StructureError('Invalid DEFLATE symbol');};
  let final=false;
  while(!final){final=!!read(1);const type=read(2);require(type!==3,'Invalid DEFLATE block');
-  if(type===0){bit=(bit+7)&~7;const size=read(16),complement=read(16);require((size^complement)===65535,'Invalid DEFLATE stored block');require(position+size<=expectedSize,'DEFLATE output exceeds declared size');for(let i=0;i<size;i++)output[position++]=read(8);continue;}
+  if(type===0){bit=(bit+7)&~7;const size=read(16),complement=read(16);require((size^complement)===65535,'Invalid DEFLATE stored block');require(position+size<=expectedSize,'DEFLATE output exceeds declared size');for(let i=0;i<size;i++){if(position>=nextYield){nextYield+=INFLATE_YIELD_BYTES;yield;}output[position++]=read(8);}continue;}
   let literal,distance;
   if(type===1){literal=huffman(Array.from({length:288},(_,n)=>n<=143?8:n<=255?9:n<=279?7:8));distance=huffman(Array(32).fill(5));}
   else{
@@ -53,47 +113,98 @@ export function inflateRawBounded(input,expectedSize){
    const codeTree=huffman(codeLengths),lengths=[];while(lengths.length<literalCount+distanceCount){const symbol=decode(codeTree);if(symbol<=15)lengths.push(symbol);else{require(symbol<=18,'Invalid DEFLATE repeat');let count,value;if(symbol===16){require(lengths.length>0,'DEFLATE repeat lacks previous length');count=read(2)+3;value=lengths[lengths.length-1];}else{count=read(symbol===17?3:7)+(symbol===17?3:11);value=0;}require(lengths.length+count<=literalCount+distanceCount,'DEFLATE repeat exceeds tree');for(let i=0;i<count;i++)lengths.push(value);}}
    require(lengths[256]>0,'DEFLATE tree lacks end-of-block');literal=huffman(lengths.slice(0,literalCount));distance=huffman(lengths.slice(literalCount));
   }
-  for(;;){const symbol=decode(literal);if(symbol<256){require(position<expectedSize,'DEFLATE output exceeds declared size');output[position++]=symbol;}else if(symbol===256)break;else{require(symbol>=257&&symbol<=285,'Invalid DEFLATE length');const index=symbol-257,length=LENGTH_BASE[index]+read(LENGTH_EXTRA[index]),distSymbol=decode(distance);require(distSymbol<30,'Invalid DEFLATE distance');const dist=DIST_BASE[distSymbol]+read(DIST_EXTRA[distSymbol]);require(dist<=position&&position+length<=expectedSize,'Invalid DEFLATE copy bounds');for(let i=0;i<length;i++){output[position]=output[position-dist];position++;}}}
+  for(;;){
+   if(position>=nextYield){nextYield+=INFLATE_YIELD_BYTES;yield;}
+   const symbol=decode(literal);if(symbol<256){require(position<expectedSize,'DEFLATE output exceeds declared size');output[position++]=symbol;}else if(symbol===256)break;else{require(symbol>=257&&symbol<=285,'Invalid DEFLATE length');const index=symbol-257,length=LENGTH_BASE[index]+read(LENGTH_EXTRA[index]),distSymbol=decode(distance);require(distSymbol<30,'Invalid DEFLATE distance');const dist=DIST_BASE[distSymbol]+read(DIST_EXTRA[distSymbol]);require(dist<=position&&position+length<=expectedSize,'Invalid DEFLATE copy bounds');for(let i=0;i<length;i++){output[position]=output[position-dist];position++;}}
+  }
  }
  require(position===expectedSize,'DEFLATE size differs from declared size');require(Math.ceil(bit/8)===input.length,'Trailing DEFLATE bytes');return output;
 }
-async function inflateBlob(blob,size,expectedCRC){
+/* Fallback never allocates more output than the directory's already bounded size. */
+export function inflateRawBounded(input,expectedSize){const steps=inflateSteps(input,expectedSize);for(;;){const step=steps.next();if(step.done)return step.value;}}
+// Same output as inflateRawBounded; yields to the event loop about every 1 MiB of output.
+export async function inflateRawAsync(input,expectedSize,ctx){const steps=inflateSteps(input,expectedSize);for(;;){const step=steps.next();if(step.done)return step.value;await checkpoint(ctx);}}
+async function inflateBlob(blob,size,expectedCRC,ctx){
  let stream;
  try{stream=new DecompressionStream('deflate-raw');}catch{
-  const bytes=inflateRawBounded(new Uint8Array(await blob.arrayBuffer()),size);require(((updateCRC(0xffffffff,bytes)^0xffffffff)>>>0)===expectedCRC,'ZIP source CRC failed');return new Blob([bytes]);
+  const bytes=await inflateRawAsync(new Uint8Array(await blob.arrayBuffer()),size,ctx);require(((await bytesCRC(bytes,ctx))===expectedCRC),'ZIP source CRC failed');return new Blob([bytes]);
  }
  const reader=blob.stream().pipeThrough(stream).getReader(),parts=[];let length=0,crc=0xffffffff;
- try{for(;;){const {done,value}=await reader.read();if(done)break;require(value instanceof Uint8Array,'Invalid decompression chunk');length+=value.length;require(length<=size,'ZIP source exceeds declared size');crc=updateCRC(crc,value);parts.push(value);}}catch(error){await reader.cancel(error).catch(()=>{});throw error;}
+ try{for(;;){if(ctx?.signal?.aborted)throw abortError();const {done,value}=await reader.read();if(done)break;require(value instanceof Uint8Array,'Invalid decompression chunk');length+=value.length;require(length<=size,'ZIP source exceeds declared size');crc=updateCRC(crc,value);parts.push(value);}}catch(error){await reader.cancel(error).catch(()=>{});throw error;}
  require(length===size,'ZIP source size differs');require(((crc^0xffffffff)>>>0)===expectedCRC,'ZIP source CRC failed');return new Blob(parts);
 }
-export async function readZip(blob,options={}){
- const cap=limits(options);
- if(!(blob instanceof Blob))throw new ZipError('zip-invalid',INVALID_ZIP_MESSAGE,'input is not a Blob');
- if(blob.size<22)throw new ZipError('zip-empty',EMPTY_ZIP_MESSAGE,'size '+blob.size+' bytes is below the 22-byte minimum');
- if(blob.size>cap.maxArchiveBytes){const exact=n=>n.toString().replace(/\B(?=(\d{3})+(?!\d))/g,',')+' bytes',same=formatBytes(blob.size)===formatBytes(cap.maxArchiveBytes);const actualText=same?exact(blob.size):formatBytes(blob.size),limitText=same?exact(cap.maxArchiveBytes):formatBytes(cap.maxArchiveBytes);throw new ZipError('zip-too-large',`This ZIP is ${actualText}, but the largest supported ZIP is ${limitText}. Export the note again with fewer or smaller attachments.`,'size '+blob.size+' bytes exceeds the '+cap.maxArchiveBytes+'-byte ceiling')}
- try{return await readZipEntries(blob,cap);}catch(error){
-  if(error instanceof ZipError)throw error;
-  // Any read of a not-downloaded iCloud file, first or later, gets the download message.
-  if(error?.name==='NotReadableError'||error?.name==='NotFoundError')throw new ZipError('zip-empty',EMPTY_ZIP_MESSAGE,'file not readable (iCloud placeholder not downloaded or removed): '+error.name);
-  throw new ZipError('zip-invalid',INVALID_ZIP_MESSAGE,String(error?.message??error));}
+// Failures while reading one entry's data are reported as a damaged entry with its name. Read, cancel and memory failures keep their own class.
+const PASS_THROUGH=['NotReadableError','NotFoundError','AbortError','QuotaExceededError','RangeError'];
+function entryFailure(error,name){
+ if(error instanceof ZipError||error instanceof RangeError||PASS_THROUGH.includes(error?.name))return error;
+ const label=shortName(name);return fail('zip-damaged-entry',TEXT.damaged(label),`${label}: ${error?.message??error}`,label);
 }
-async function readZipEntries(blob,cap){
- const tailOffset=Math.max(0,blob.size-65557);let tailBytes;
- tailBytes=await blob.slice(tailOffset).arrayBuffer();
- const tail=new Uint8Array(tailBytes),tailView=new DataView(tail.buffer);let end=-1;
+// ctx (optional): {signal, onProgress}. Reads yield to the event loop between entries and stop when signal aborts.
+export async function readZip(blob,options={}){
+ const cap=limits(options),ctx={signal:options.signal,onProgress:options.onProgress,firstReadDone:false};
+ try{
+  if(!(blob instanceof Blob))throw fail('zip-invalid',TEXT.invalid,'input is not a Blob');
+  if(blob.size<22)throw fail('zip-empty',TEXT.empty,'size '+blob.size+' bytes is below the 22-byte minimum');
+  if(blob.size>cap.maxArchiveBytes){const exact=n=>n.toString().replace(/\B(?=(\d{3})+(?!\d))/g,',')+' bytes',same=formatBytes(blob.size)===formatBytes(cap.maxArchiveBytes);const actualText=same?exact(blob.size):formatBytes(blob.size),limitText=same?exact(cap.maxArchiveBytes):formatBytes(cap.maxArchiveBytes);throw fail('zip-too-large',[`This ZIP is ${actualText}, but the largest supported ZIP is ${limitText}.`,'Export the note again with fewer or smaller attachments.'],'size '+blob.size+' bytes exceeds the '+cap.maxArchiveBytes+'-byte ceiling')}
+  await checkpoint(ctx);
+  return await readZipEntries(blob,cap,ctx);
+ }catch(error){
+  if(error instanceof ZipError)throw error;
+  const name=error?.name;
+  // A not-downloaded iCloud file fails its first read (or the file is shorter than an end record): the download message. A later read failure means the file changed or was removed while reading.
+  if(name==='NotReadableError'||name==='NotFoundError'){
+   if(blob.size<22||!ctx.firstReadDone)throw fail('zip-empty',TEXT.empty,'file not readable (iCloud placeholder not downloaded or removed): '+name);
+   throw fail('zip-unreadable',TEXT.unreadable,'file not readable after reading started: '+name);
+  }
+  if(name==='AbortError'){if(ctx.signal?.aborted)throw fail('zip-cancelled',TEXT.cancelled,'read cancelled');throw fail('zip-interrupted',TEXT.interrupted,'AbortError without a cancel request');}
+  if(name==='RangeError'||error instanceof RangeError)throw fail('zip-memory',TEXT.memory,'RangeError: '+error.message);
+  if(name==='QuotaExceededError')throw fail('zip-storage-full',TEXT.storage,'QuotaExceededError: '+error.message);
+  // Only structural defects are an invalid archive. Anything else is an unexpected fault and keeps its technical detail.
+  if(error instanceof StructureError)throw fail('zip-invalid',TEXT.invalid,String(error.message));
+  throw fail('zip-unexpected',TEXT.unexpected,(name??'Error')+': '+String(error?.message??error));
+ }
+}
+async function readZipEntries(blob,cap,ctx){
+ report(ctx,'index');
+ const tailOffset=Math.max(0,blob.size-65557);
+ const tail=new Uint8Array(await blob.slice(tailOffset).arrayBuffer()),tailView=new DataView(tail.buffer);let end=-1;
+ ctx.firstReadDone=true;
  for(let i=tail.length-22;i>=0;i--)if(tailView.getUint32(i,true)===0x06054b50&&i+22+tailView.getUint16(i+20,true)===tail.length){end=i;break;}
- require(end>=0,'ZIP end directory not found');const eocd=tailOffset+end,disk=tailView.getUint16(end+4,true),centralDisk=tailView.getUint16(end+6,true),diskCount=tailView.getUint16(end+8,true),count=tailView.getUint16(end+10,true),centralSize=tailView.getUint32(end+12,true),centralOffset=tailView.getUint32(end+16,true);
- require(disk===0&&centralDisk===0&&diskCount===count,'Split ZIP archives are unsupported');require(count!==65535&&centralSize!==0xffffffff&&centralOffset!==0xffffffff,'ZIP64 archives are unsupported');require(count<=cap.maxEntries&&centralSize<=CENTRAL_LIMIT&&centralOffset+centralSize===eocd,'Invalid ZIP directory bounds');
- const bytes=new Uint8Array(await blob.slice(centralOffset,eocd).arrayBuffer()),view=new DataView(bytes.buffer),entries=[],seen=new Set();let cursor=0,total=0;
+ if(end<0){
+  // A complete end record with a consistent directory, followed by extra bytes, is reported separately from a cut-off archive.
+  for(let i=tail.length-22;i>=0;i--)if(tailView.getUint32(i,true)===0x06054b50&&i+22+tailView.getUint16(i+20,true)<tail.length&&tailView.getUint32(i+16,true)+tailView.getUint32(i+12,true)===tailOffset+i)throw fail('zip-trailing',TEXT.trailing,'extra bytes after the ZIP end record');
+  throw fail('zip-truncated',TEXT.truncated,'ZIP end directory not found');
+ }
+ const eocd=tailOffset+end,disk=tailView.getUint16(end+4,true),centralDisk=tailView.getUint16(end+6,true),diskCount=tailView.getUint16(end+8,true),count=tailView.getUint16(end+10,true),centralSize=tailView.getUint32(end+12,true),centralOffset=tailView.getUint32(end+16,true);
+ if(!(disk===0&&centralDisk===0&&diskCount===count))throw fail('zip-split',TEXT.split,'Split ZIP archives are unsupported');
+ if(count===65535||centralSize===0xffffffff||centralOffset===0xffffffff)throw fail('zip-zip64',TEXT.zip64,'ZIP64 archives are unsupported');
+ if(count>cap.maxEntries)throw fail('zip-limit-count',TEXT.count(count,cap.maxEntries),'entry count '+count+' exceeds the limit '+cap.maxEntries);
+ if(!(centralSize<=CENTRAL_LIMIT&&centralOffset+centralSize===eocd))throw fail('zip-directory-bounds',TEXT.directory,'central directory size '+centralSize+' at offset '+centralOffset+' does not end at the end record ('+eocd+')');
+ const bytes=new Uint8Array(await blob.slice(centralOffset,eocd).arrayBuffer()),view=new DataView(bytes.buffer),entries=[],seen=new Set(),foldedSeen=new Map();let cursor=0,total=0;
  for(let i=0;i<count;i++){
+  report(ctx,'check',i+1,count);await checkpoint(ctx);
   require(cursor+46<=bytes.length&&view.getUint32(cursor,true)===0x02014b50,'Malformed ZIP directory record');const flags=view.getUint16(cursor+8,true),method=view.getUint16(cursor+10,true),crc=view.getUint32(cursor+16,true),compressed=view.getUint32(cursor+20,true),size=view.getUint32(cursor+24,true),nameLength=view.getUint16(cursor+28,true),extraLength=view.getUint16(cursor+30,true),commentLength=view.getUint16(cursor+32,true),startDisk=view.getUint16(cursor+34,true),attrs=view.getUint32(cursor+38,true),offset=view.getUint32(cursor+42,true),endRecord=cursor+46+nameLength+extraLength+commentLength;
-  require(endRecord<=bytes.length&&startDisk===0&&compressed!==0xffffffff&&size!==0xffffffff&&offset!==0xffffffff,'Invalid or ZIP64 directory record');require((flags&~0x80e)===0,'Encrypted or unsupported ZIP flags');require(method===0||method===8,'Unsupported ZIP compression');require((attrs>>>16&0xf000)!==0xa000,'ZIP symlinks are unsupported');
-  const nameBytes=bytes.slice(cursor+46,cursor+46+nameLength),name=decodeName(nameBytes,flags),key=name.replace(/\/$/,'');require(!seen.has(key),'Duplicate ZIP path');seen.add(key);extraSafe(bytes.subarray(cursor+46+nameLength,cursor+46+nameLength+extraLength));
-  if(!(size<=cap.maxFileBytes&&compressed<=cap.maxFileBytes+65536))throw new ZipError('zip-limit-file','ZIP source exceeds file limit');total+=size;if(total>cap.maxTotalBytes)throw new ZipError('zip-limit-total','ZIP contents exceed total limit');require(offset+30+nameLength+compressed<=centralOffset,'ZIP local entry exceeds data region');if(name.endsWith('/'))require(size===0,'ZIP directory contains data');entries.push({name,nameBytes,flags,method,crc,compressed,size,offset});cursor=endRecord;
+  if(compressed===0xffffffff||size===0xffffffff||offset===0xffffffff)throw fail('zip-zip64',TEXT.zip64,'ZIP64 directory record');
+  require(endRecord<=bytes.length&&startDisk===0,'Invalid ZIP directory record');
+  if(flags&0x41)throw fail('zip-encrypted',TEXT.encrypted,'Encrypted ZIP entry flags 0x'+flags.toString(16));
+  require((flags&~0x80e)===0,'Unsupported ZIP flags 0x'+flags.toString(16));
+  if(method!==0&&method!==8)throw fail('zip-method',TEXT.method(method),'Unsupported ZIP compression method '+method);
+  const nameBytes=bytes.slice(cursor+46,cursor+46+nameLength),name=decodeName(nameBytes,flags);
+  if((attrs>>>16&0xf000)===0xa000)throw fail('zip-symlink',TEXT.symlink(shortName(name)),'ZIP symlinks are unsupported',shortName(name));
+  const key=name.replace(/\/$/,'');if(seen.has(key))throw fail('zip-duplicate-name',TEXT.duplicate(shortName(key)),'Duplicate ZIP path',shortName(key));
+  // Names that differ only by case or Unicode form would collide on case-insensitive or NFC-normalising file systems.
+  const folded=key.normalize('NFC').toLowerCase();if(foldedSeen.has(folded)){const other=foldedSeen.get(folded);throw fail('zip-unsafe-name',TEXT.folded(shortName(other),shortName(key)),'Case or Unicode-form collision: '+shortName(other)+' and '+shortName(key),shortName(key));}
+  foldedSeen.set(folded,key);seen.add(key);
+  extraSafe(bytes.subarray(cursor+46+nameLength,cursor+46+nameLength+extraLength));
+  if(!(size<=cap.maxFileBytes&&compressed<=cap.maxFileBytes+65536))throw fail('zip-limit-file',TEXT.limitFile(cap.maxFileBytes,shortName(name)),'ZIP source exceeds file limit');
+  total+=size;if(total>cap.maxTotalBytes)throw fail('zip-limit-total',TEXT.limitTotal(cap.maxTotalBytes),'ZIP contents exceed total limit');
+  require(offset+30+nameLength+compressed<=centralOffset,'ZIP local entry exceeds data region');if(name.endsWith('/'))require(size===0,'ZIP directory contains data');
+  entries.push({name,nameBytes,flags,method,crc,compressed,size,offset});cursor=endRecord;
  }
  require(cursor===bytes.length,'Unexpected ZIP directory bytes');
  const ordered=[...entries].sort((a,b)=>a.offset-b.offset);let previousEnd=0;
  for(const entry of ordered){
+  await checkpoint(ctx);
   require(entry.offset>=previousEnd,'Overlapping ZIP local entries');const raw=new Uint8Array(await blob.slice(entry.offset,entry.offset+30).arrayBuffer()),local=new DataView(raw.buffer);require(raw.length===30&&local.getUint32(0,true)===0x04034b50,'ZIP local header missing');const flags=local.getUint16(6,true),method=local.getUint16(8,true),nameLength=local.getUint16(26,true),extraLength=local.getUint16(28,true),dataOffset=entry.offset+30+nameLength+extraLength,dataEnd=dataOffset+entry.compressed;require(flags===entry.flags&&method===entry.method&&dataEnd<=centralOffset,'ZIP local header differs from directory');
   const rest=new Uint8Array(await blob.slice(entry.offset+30,dataOffset).arrayBuffer());require(bytesEqual(rest.subarray(0,nameLength),entry.nameBytes),'ZIP local name differs');extraSafe(rest.subarray(nameLength));
   if(!(flags&8))require(local.getUint32(14,true)===entry.crc&&local.getUint32(18,true)===entry.compressed&&local.getUint32(22,true)===entry.size,'ZIP local sizes/checksum differ');
@@ -101,7 +212,16 @@ async function readZipEntries(blob,cap){
   if(!(flags&8))previousEnd=dataEnd;entry.dataOffset=dataOffset;
  }
  const fileNames=new Set(entries.filter(e=>!e.name.endsWith('/')).map(e=>e.name));for(const entry of entries){let parent=entry.name.replace(/\/$/,'');while(parent.includes('/')){parent=parent.slice(0,parent.lastIndexOf('/'));require(!fileNames.has(parent),'ZIP file/directory path conflict');}}
- const result=[];for(const entry of entries){const compressed=blob.slice(entry.dataOffset,entry.dataOffset+entry.compressed);let data;if(entry.method===0){require(entry.compressed===entry.size,'Stored ZIP size differs');require(await blobCRC(compressed)===entry.crc,'ZIP source CRC failed');data=compressed;}else data=await inflateBlob(compressed,entry.size,entry.crc);if(!entry.name.endsWith('/'))result.push({name:entry.name,blob:data});}
+ const result=[];let index=0;
+ for(const entry of entries){
+  index++;report(ctx,'read',index,entries.length);await checkpoint(ctx);
+  try{
+   const compressed=blob.slice(entry.dataOffset,entry.dataOffset+entry.compressed);let data;
+   if(entry.method===0){require(entry.compressed===entry.size,'Stored ZIP size differs');require(await blobCRC(compressed,ctx)===entry.crc,'ZIP source CRC failed');data=compressed;}
+   else data=await inflateBlob(compressed,entry.size,entry.crc,ctx);
+   if(!entry.name.endsWith('/'))result.push({name:entry.name,blob:data});
+  }catch(error){throw entryFailure(error,entry.name);}
+ }
  return result;
 }
 export async function writeZip(entries,options={}){

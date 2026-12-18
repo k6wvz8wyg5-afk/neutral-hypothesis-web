@@ -344,7 +344,7 @@ export async function decodeArchiveBackup(input) {
   const { readZip } = await import('./zip.js');
   let entries;
   try { entries = await readZip(input, { maxFileBytes: STORAGE_LIMITS.fileBytes, maxTotalBytes: STORAGE_LIMITS.archiveBytes, maxEntries: STORAGE_LIMITS.totalFiles + 1 }); }
-  catch (error) { if (error?.code === 'zip-invalid') throw new Error(error.reason); throw error; }
+  catch (error) { if (typeof error?.problem === 'string') throw new Error([error.problem, error.action, 'Current library is unchanged.'].filter(Boolean).join(' ')); throw error; }
   const byName = new Map(entries.map(entry => [entry.name, entry.blob]));
   fail(byName.size === entries.length && byName.has('library.json'), 'Archive backup has duplicate or missing metadata. Current library is unchanged.');
   const metadata = byName.get('library.json');
@@ -395,7 +395,7 @@ function revisedLesson(next, previous) {
   return { saved, snapshot };
 }
 async function prepareFiles(lessonID, inputs) {
-  fail(validID(lessonID) && Array.isArray(inputs) && inputs.length <= STORAGE_LIMITS.filesPerBatch, 'Choose at most 20 source files in one import.');
+  fail(validID(lessonID) && Array.isArray(inputs) && inputs.length <= STORAGE_LIMITS.filesPerBatch, `Choose at most ${STORAGE_LIMITS.filesPerBatch} source files in one import.`);
   let total = 0; const prepared = [];
   for (const input of inputs) {
     if(input?.offline===false&&!(input.blob instanceof Blob)) {
