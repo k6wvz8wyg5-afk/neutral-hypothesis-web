@@ -12,6 +12,7 @@ import { readNotesBundle, retainUneditedNoteText, unkeptAttachments, NOTE_LIMIT_
 import { createNoteImportSession, noteProgressText, noteFailure, noteErrorMarkup, DRAFT_CONFLICT_MESSAGE } from './notes-read.js';
 import { formatBytes } from './zip.js';
 import { splitRagaIssues, plainIssueText, ragaSuggestionFromLines, NO_RAGA_PLAIN, withoutRagaMissingIssues } from './raga-status.js';
+import { groupIssues, headerText } from './issue-groups.js';
 import { decodeSharedPDF, MAX_SHARED_PDF_TEXT } from './shared-pdf.js';
 import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
 
@@ -35,7 +36,7 @@ function toast(message, error = false) {
 }
 let preparationController=null, preparationTermination=null;
 async function startPreparation() {
-  const controller=new AbortController(); preparationController=controller;
+  const controller=new AbortController(); preparationController=controller; pageProgressShown=false;
   const cancel=document.querySelector('#cancel-preparation');if(cancel){cancel.hidden=false;cancel.disabled=false;}
   try { await prepareSources(null,controller.signal); }
   catch(error){if(controller.signal.aborted){const cancelled=new DOMException("Cancelled","AbortError");cancelled.preparationCancelled=true;throw cancelled;}throw error;}
@@ -190,8 +191,21 @@ function ragaStatusMarkup(lesson) {
   return `<section class="raga-status" role="status"><p><strong>Raga not set</strong></p><p class="quiet">${esc(NO_RAGA_PLAIN)}</p>${suggestion ? `<p class="quiet">The ascending path in your note matches ${esc(suggestion)}. Use it?</p><button class="button secondary" id="use-raga-suggestion">Use ${esc(suggestion)}</button>` : ''}<button class="button" id="set-raga">Set raga</button></section>`;
 }
 function issueBlock(issues, heading = 'Check before relying on these drafts', open = false) {
-  const list=Array.isArray(issues)?issues:typeof issues==='string'?[issues]:[];if(!list.length)return '';
-  return `<details class="issues"${open?' open':''}><summary>${esc(heading)} · ${list.length}</summary><ul>${list.map(text => `<li>${esc(typeof text==='string'?text.replace('use an underscore hold in the reviewed reading.','use an explicit duration such as S:2 in the reviewed reading.'):JSON.stringify(text))}</li>`).join('')}</ul></details>`;
+  // Grouped view (js/issue-groups.js): one visible action per file or kind. Grouped lines are kept in "Show details"; verbatim lines are shown as they are.
+  // The heading argument is kept for callers; the header is computed from the number of actions.
+  const grouped = groupIssues(issues);
+  if (!grouped.total) return '';
+  const notes = grouped.notes.length
+    ? `<details class="issue-notes"><summary>Notes (${grouped.notes.length})</summary><ul>${grouped.notes.map(group => `<li>${esc(group.text)}</li>`).join('')}</ul></details>`
+    : '';
+  if (!grouped.actions.length) return notes;
+  const rawText = item => (typeof item === 'string' ? item : JSON.stringify(item)).replace('use an underscore hold in the reviewed reading.', 'use an explicit duration such as S:2 in the reviewed reading.');
+  const actionItems = grouped.actions.map(group => {
+    const text = esc(rawText(group.text));
+    if (group.verbatim) return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="1">${text}</li>`;
+    return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${text}<details class="issue-raw"><summary>Show details (${group.count})</summary><ul>${group.items.map(item => `<li>${esc(rawText(item))}</li>`).join('')}</ul></details></li>`;
+  }).join('');
+  return `<details class="issues"${open ? ' open' : ''}><summary>${esc(headerText(grouped))}</summary><ul>${actionItems}</ul></details>${notes}`;
 }
 function previewView() {
   const result = state.preview;
@@ -368,10 +382,16 @@ async function prepareSources(overrideText = null, signal = null, {deferAttachme
   if(state.draft.files.length+(state.draft.externalSources??[]).length>STORAGE_LIMITS.filesPerBatch)throw new Error(`Choose at most ${STORAGE_LIMITS.filesPerBatch} source files in one import. Nothing was imported.`);
   if(state.draft.files.some(f=>(f.size??f.bytes??f.blob?.size??0)>STORAGE_LIMITS.fileBytes))throw new Error(`Source files must be at most ${formatBytes(STORAGE_LIMITS.fileBytes)} each. Nothing was imported.`);
   const savedFiles = state.draft.existing ? state.files : [];
-  const grouped=new Map();
-  for(const input of [...savedFiles,...state.draft.files].filter(f=>f.offline!==false)){
-    const blob=input instanceof Blob?input:input.blob,name=input.name??input.originalName,digest=await sha256(blob);
+  const grouped=new Map(), hashInputs=[...savedFiles,...state.draft.files].filter(f=>f.offline!==false);
+  // Each digest depends only on its own file, so up to two are read at once. Results are kept in input order and checked in that order below.
+  const digests=new Array(hashInputs.length);let nextDigest=0;
+  await Promise.all(Array.from({length:Math.min(2,hashInputs.length)},async()=>{while(nextDigest<hashInputs.length&&!signal?.aborted){const index=nextDigest++;try{digests[index]={value:await sha256(hashInputs[index] instanceof Blob?hashInputs[index]:hashInputs[index].blob)};}catch(error){digests[index]={error};}}}));
+  for(const [index,input] of hashInputs.entries()){
+    const blob=input instanceof Blob?input:input.blob,name=input.name??input.originalName;
+    if(!digests[index])checkCancelled();
+    if(digests[index].error)throw digests[index].error;
     checkCancelled();
+    const digest=digests[index].value;
     if(input.sha256&&input.sha256!==digest)throw new Error('Stored source failed its integrity check: '+name+'. Restore a verified backup before re-preparing; the original record was not overwritten.');
     const takes=state.draft.existing?(state.lesson.takes??[]):[];
     const personalTake=input.role==='personalTake'||takes.some(t=>t.sha256===digest&&(t.role==='personalTake'||t.captureID));
@@ -878,8 +898,14 @@ player.addEventListener('progress', event => {
   const beat=document.querySelector('#beat-label');if(beat&&state.currentPhrase){const count=effectiveCount(state.currentPhrase),pulse=60/effectiveBPM(state.currentPhrase)/(state.lesson.settings.speed??1);beat.textContent=`Pulse ${Math.floor((totalElapsed??elapsed)/pulse)%count+1}/${count}`;}
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) {player.stop();if(state.recording)state.recording.stop({isInterrupted:true});} });
-document.addEventListener('ocrprogress', event => {
+let pageProgressShown = false;
+document.addEventListener('extractionprogress', event => {
   if(preparationController?.signal.aborted)return;
+  pageProgressShown = true;
+  const label = document.querySelector('#prepare-progress'); if (label) label.textContent = `Read ${event.detail.done} of ${event.detail.total} pages locally from ${event.detail.sourceName}`;
+});
+document.addEventListener('ocrprogress', event => {
+  if(preparationController?.signal.aborted||pageProgressShown)return;
   const label = document.querySelector('#prepare-progress'); if (label) label.textContent = `Reading locally: ${event.detail.status}${event.detail.progress ? ` · ${Math.round(event.detail.progress * 100)}%` : ''}`;
 });
 window.addEventListener('pagehide', () => { for(const release of state.sourceViewerReleases.values())release(); player.stop(); if (state.recording) state.recording.stop({isInterrupted:true}); });

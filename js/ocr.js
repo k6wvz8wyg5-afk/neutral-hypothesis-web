@@ -1,6 +1,5 @@
 const BASELINE_PAGE_MODE='6'; // Bundled TessBaseAPI defaults to SINGLE_BLOCK before and after eng/OEM1 Init.
 const directory = new URL('../vendor/tesseract/', import.meta.url);
-let ready,currentWorker;
 async function loadScript() {
   if (globalThis.Tesseract) return;
   await new Promise((resolve, reject) => {
@@ -81,9 +80,24 @@ async function readSeparatedRows(active,blob,baseline,signal) {
     return ratio>=.65&&ratio<=1.5?text:null;
   }finally{bitmap.close();await abortable(active.setParameters({tessedit_pageseg_mode:BASELINE_PAGE_MODE}),signal);}
 }
-export async function recognizeLocal(blob, options = {}) {
-  if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-  if (!ready) {const attempt = (async () => {
+// Preparation reads several pages at once. A lease holds one Tesseract worker from acquisition until release, so the
+// row retry (which changes page-segmentation mode on the worker) runs on a worker that no other page is using.
+const MAX_OCR_POOL = 4;
+let poolOverride = null, pool = [], waiters = [];
+export function ocrPoolSize(environment = globalThis.navigator) {
+  if (poolOverride !== null) return poolOverride;
+  const agent = String(environment?.userAgent ?? ''), cores = Number(environment?.hardwareConcurrency) || 2;
+  // iPhone/iPad and Safari-family browsers get a fixed small pool; every worker loads its own engine and language data.
+  const constrained = /iPhone|iPad|iPod/.test(agent) || (/Safari\//.test(agent) && !/Chrome|Chromium|Android|Edg\//.test(agent));
+  return constrained ? 2 : Math.min(MAX_OCR_POOL, Math.max(1, cores - 1));
+}
+export function setOCRPoolSize(size) {
+  if (size === null) { poolOverride = null; return; }
+  if (!Number.isInteger(size) || size < 1 || size > MAX_OCR_POOL) throw new Error('OCR pool size must be an integer from 1 to ' + MAX_OCR_POOL + '.');
+  poolOverride = size;
+}
+function workerCreation() {
+  return (async () => {
     await loadScript();
     const worker = await globalThis.Tesseract.createWorker('eng', 1, {
       workerPath: new URL('worker.min.js', directory).href,
@@ -92,30 +106,73 @@ export async function recognizeLocal(blob, options = {}) {
       workerBlobURL: false, gzip: true, cacheMethod: 'none',
       logger: info => document.dispatchEvent(new CustomEvent('ocrprogress', { detail: info }))
     });
-    try{if(typeof worker.setParameters==='function')await worker.setParameters({tessedit_pageseg_mode:BASELINE_PAGE_MODE});}
-    catch(error){await worker.terminate().catch(()=>{});throw error;}
+    try { if (typeof worker.setParameters === 'function') await worker.setParameters({ tessedit_pageseg_mode: BASELINE_PAGE_MODE }); }
+    catch (error) { await worker.terminate().catch(() => {}); throw error; }
     return worker;
-  })().catch(error => { if(ready===attempt)ready = null; throw error; });ready=attempt;}
-  const pending=ready,active=await abortable(pending,options.signal);
-  if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
-  if(ready===pending)currentWorker=active;
-  let result;try{result=await abortable(active.recognize(blob),options.signal);}catch(error){if(ready===pending){ready=null;currentWorker=null;await active.terminate().catch(()=>{});}throw error;}
+  })();
+}
+function wake() { const list = waiters; waiters = []; for (const resume of list) resume(); }
+function addEntry() {
+  const entry = { worker: null, busy: true, killed: false, creation: null };
+  entry.creation = workerCreation();
+  entry.creation.then(worker => {
+    // A worker that finishes creating after its entry was stopped is terminated here, exactly once.
+    if (entry.killed) worker.terminate().catch(() => {}); else entry.worker = worker;
+  }, () => { entry.killed = true; pool = pool.filter(e => e !== entry); wake(); });
+  pool.push(entry);
+  return entry;
+}
+async function terminateEntry(entry) {
+  if (entry.killed) return;
+  entry.killed = true; pool = pool.filter(e => e !== entry); wake();
+  if (entry.worker) await entry.worker.terminate().catch(() => {});
+}
+function release(entry) {
+  if (entry.killed) pool = pool.filter(e => e !== entry); else entry.busy = false;
+  wake();
+}
+async function lease(signal) {
+  for (;;) {
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    const idle = pool.find(e => !e.busy && !e.killed && e.worker);
+    if (idle) { idle.busy = true; return { entry: idle, worker: idle.worker }; }
+    if (pool.length < ocrPoolSize()) {
+      const entry = addEntry();
+      try { return { entry, worker: await abortable(entry.creation, signal) }; }
+      catch (error) { await terminateEntry(entry); throw error; }
+    }
+    await new Promise((resolve, reject) => {
+      const resume = () => { signal?.removeEventListener('abort', onAbort); resolve(); };
+      const onAbort = () => { waiters = waiters.filter(w => w !== resume); reject(new DOMException('Cancelled', 'AbortError')); };
+      waiters.push(resume);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+}
+export async function recognizeLocal(blob, options = {}) {
   if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-  const baseline=result.data.text;
-  let timer;
-  try{
-    // A slow or failed optional retry must not discard the page's acquired draft.
-    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Row OCR retry timed out')),15000);});
-    return await Promise.race([readSeparatedRows(active,blob,baseline,options.signal),timeout])??baseline;
-  }catch(error){
-    if(ready===pending){ready=null;currentWorker=null;await active.terminate().catch(()=>{});}
-    if(options.signal?.aborted||error.name==='AbortError')throw new DOMException('Cancelled','AbortError');
-    return baseline;
-  }finally{clearTimeout(timer);}
-
+  const { entry, worker } = await lease(options.signal);
+  try {
+    let result;
+    try { result = await abortable(worker.recognize(blob), options.signal); }
+    catch (error) { await terminateEntry(entry); throw error; }
+    if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    const baseline = result.data.text;
+    let timer;
+    try {
+      // A slow or failed optional retry must not discard the page's acquired draft.
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Row OCR retry timed out')), 15000); });
+      return await Promise.race([readSeparatedRows(worker, blob, baseline, options.signal), timeout]) ?? baseline;
+    } catch (error) {
+      await terminateEntry(entry);
+      if (options.signal?.aborted || error.name === 'AbortError') throw new DOMException('Cancelled', 'AbortError');
+      return baseline;
+    } finally { clearTimeout(timer); }
+  } finally { release(entry); }
 }
 export async function stopOCR() {
-  const pending=ready,active=currentWorker;ready=null;currentWorker=null;
-  if(active)await active.terminate();
-  else if(pending)pending.then(worker=>worker.terminate()).catch(()=>{}); // No handle exists yet; release UI, terminate when creation finishes.
+  const entries = pool;
+  pool = []; wake();
+  // Entries still creating are terminated when their creation settles (see addEntry).
+  await Promise.all(entries.map(entry => terminateEntry(entry)));
 }
