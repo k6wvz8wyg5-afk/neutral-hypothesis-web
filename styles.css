@@ -12,3 +12,6 @@
 #whole-status{flex-basis:100%;font-size:.8rem;margin:0}
 /* index.html gives the notices paragraph an inline 140px bottom margin, which can sit under the footer. This !important rule overrides it so the link clears the measured footer. */
 body>p:last-child{margin-bottom:calc(max(140px, var(--transport-h) + 28px) + env(safe-area-inset-bottom))!important}
+.raga-status{margin-top:18px;border:1px solid var(--line);background:var(--paper);border-radius:13px;padding:14px 16px;font-size:.92rem}
+.raga-status p{margin:6px 0}
+.raga-status .button{margin-top:8px}
