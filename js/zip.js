@@ -1,11 +1,27 @@
 /* Bounded ZIP32 I/O for local note bundles and binary backups. No network access. */
 // maxTotalBytes default stays at the legacy 256 MiB: with no explicit maxArchiveBytes the derived gate (maxTotalBytes + directory allowance) must stay within MAX_ARCHIVE_BYTES. Every app caller passes an explicit maxTotalBytes (notes-bundle.js, storage.js).
+// maxFileBytes = 96 MiB: the per-file offline limit (storage.js fileBytes). Entries above it are not returned as files.
 const DEFAULTS = Object.freeze({maxFileBytes:96*1024*1024,maxTotalBytes:256*1024*1024,maxEntries:2000});
 const CENTRAL_LIMIT=4*1024*1024, CHUNK=1024*1024, INFLATE_YIELD_BYTES=1024*1024;
 // Largest picked ZIP file accepted (note imports). The stored-library quota (storage.js batchBytes, 256 MiB) is separate: the user chooses which originals stay offline.
 export const MAX_ARCHIVE_BYTES=512*1024*1024;
 // Largest total uncompressed size of entries in one ZIP (bounds readZip's maxTotalBytes option).
 export const MAX_EXTRACTED_BYTES=512*1024*1024;
+// Finder and Archive Utility metadata that a note import ignores, matching the earlier parseNoteEntries rule: any entry whose first
+// path segment is __MACOSX (the folder's entries and a top-level entry named exactly __MACOSX, which the original parser also excluded; nested __MACOSX is kept), .DS_Store (exact basename at any depth), and
+// AppleDouble ._name files that have a same-named sibling in the same archive (names is a Set of every entry name). readZip admission (canIgnore) uses this predicate; ignored entries are not budgeted.
+// parseNoteEntries also excludes an orphan ._name file (no sibling) that has the AppleDouble magic. readZip cannot test that before budgeting, so such a file is counted against the total only if it fits the budget left after the ordinary attachments.
+export function isNoteMetadataEntry(name,names){
+ const segments=String(name).split('/'),base=segments.at(-1);
+ if(segments[0]==='__MACOSX')return true;
+ if(base==='.DS_Store')return true;
+ if(base.startsWith('._'))return names.has([...segments.slice(0,-1),base.slice(2)].join('/'));
+ return false;
+}
+// Orphan AppleDouble candidate: a ._name entry with no same-named sibling (the complement of the sibling case of isNoteMetadataEntry). Admission ranks these last among skippable entries; parseNoteEntries still excludes one whose content has the AppleDouble magic.
+export function isOrphanAppleDouble(name,names){return String(name).split('/').at(-1).startsWith('._')&&!isNoteMetadataEntry(name,names);}
+// Largest compressed size accepted for a DEFLATE entry with this declared unpacked size. Fixed-Huffman blocks cost at most 9 bits per output byte and stored blocks add 5 bytes per 65535 bytes; zlib-style encoders keep the smallest block type, so their output stays under this bound. Dynamic-Huffman streams can be formally larger, so the bound is a policy that reports bloated data as damaged, not a format guarantee. It is computed from the declared size, so a small declared entry cannot make the reader buffer a large compressed payload.
+export const deflateCompressedBound=size=>size+Math.ceil(size/8)+65536;
 export const EMPTY_ZIP_MESSAGE='This file appears empty or has not finished downloading from iCloud. Download it in the Files app first, then choose it again.';
 export const INVALID_ZIP_MESSAGE='This file is not a valid ZIP archive: its internal structure is damaged or not in ZIP format. Export the note again as a ZIP, then choose the new file.';
 // Must equal the joined TEXT.invalid entry below (checked in zip-limits.test.mjs).
@@ -17,7 +33,7 @@ export class ZipError extends Error{
   this.technical=(code+': '+String(reason??'')).slice(0,200);
  }
 }
-// Thrown by require() for a structural defect in the archive bytes. Only these map to zip-invalid; other exceptions are programming or environment faults.
+// Thrown by require() for a structural defect in the archive bytes. Only these map to zip-invalid. Exceptions from reading one entry's data are reported by entryFailure as zip-damaged-entry, except the pass-through classes listed there.
 class StructureError extends Error{}
 // One decimal MiB (whole numbers without ".0"); KiB below 1 MiB.
 export function formatBytes(bytes){const mib=bytes/1048576;return mib<1?(bytes/1024).toFixed(1).replace(/\.0$/,'')+' KiB':mib.toFixed(1).replace(/\.0$/,'')+' MiB';}
@@ -42,14 +58,26 @@ const TEXT=Object.freeze({
  unexpected:['An unexpected problem occurred while reading the ZIP.','Choose the ZIP again. If it keeps happening, export the note again.'],
  duplicate:n=>[`Two files in the ZIP have the same name: "${n}".`,'Rename one of them in the note folder, compress the folder again, then choose the new ZIP.'],
  damaged:n=>[`The file "${n}" inside this ZIP is damaged: its checksum or size does not match.`,'Export the note again, compress the folder again, then choose the new ZIP.'],
+ bloated:n=>[`The file "${n}" inside this ZIP looks damaged: its stored size is much larger than expected for its declared size.`,'Export the note again, compress the folder again, then choose the new ZIP.'],
  memory:['There is not enough memory on this device to read this note.','Close other tabs and apps and try again; or tick Quick start from note text and import a smaller note; or export the note without its large attachments.'],
  storage:['Device storage is full, so this note could not be read.','Free space on this device, or open Your songs and tap Delete on a song you no longer need, then choose the ZIP again.'],
  cancelled:['Cancelled.',''],
  interrupted:['Reading this file was interrupted by the browser or the device.','Choose the ZIP again. If it keeps happening, close other tabs and apps first.'],
  limitFile:(bytes,n)=>[`One file in this ZIP is larger than ${sizeText(bytes)}: "${n}".`,'Remove or shrink that attachment in the note folder, compress the folder again, then choose the new ZIP.'],
- limitTotal:bytes=>[`The files in this ZIP add up to more than ${sizeText(bytes)} when unpacked.`,'Remove some attachments from the note folder, compress the folder again, then choose the new ZIP.'],
+ limitTotal:(bytes,ignoring)=>[`The files in this ZIP${ignoring?' (not counting .DS_Store, __MACOSX/ and ._ files that have a matching file)':''} add up to more than ${sizeText(bytes)} when unpacked.`,'Remove some attachments from the note folder, compress the folder again, then choose the new ZIP.'],
 });
 function fail(code,[problem,action=''],reason,entryName){return new ZipError(code,problem,action,reason,entryName);}
+// Note-import skipping: when options.skipped (an array) is given, a skippable entry over the per-file limit or over the remaining total budget
+// is recorded there as {name,size,reason:'file'|'total'|'damaged'}. Skipped entries are never decompressed or checksummed for import. A skippable DEFLATE (method 8) entry whose compressed size exceeds deflateCompressedBound(declared size) is recorded as 'damaged' for the same reason. A stored (method 0) entry whose compressed size differs from its declared size is not skipped for that reason; it fails when read (zip-damaged-entry). canSkip(name, names) can refuse (the entry then fails the read).
+function skipOrFail(ctx,name,names,reason,error){
+ if(ctx.skipped&&ctx.canSkip(name,names)){ctx.skipped.push({name,size:reason.size,reason:reason.kind});return true;}
+ throw error;
+}
+// Declared-size admission for one entry: returns null when its declared unpacked size fits the per-file limit, else 'file'.
+// Admission reads the declared unpacked size. The compressed size is used only by the bloated check (a DEFLATE entry above deflateCompressedBound of its declared size, see readZipEntries). The reader bounds the output at the declared unpacked size (inflate stops and fails past it; a stored entry needs compressed === size).
+const fileLimitFailure=(cap,entry)=>entry.size<=cap.maxFileBytes?null:'file';
+function limitError(cap,entry){const e=fail('zip-limit-file',TEXT.limitFile(cap.maxFileBytes,shortName(entry.name)),'ZIP source exceeds file limit',entry.name);e.entrySize=entry.size;return e;}
+function totalError(cap,ignoring=false){return fail('zip-limit-total',TEXT.limitTotal(cap.maxTotalBytes,ignoring),'ZIP contents exceed total limit');}
 // Names shown in messages: control characters replaced, long names shortened to about 60 characters.
 // Also hides C1 controls and bidi override/isolate marks, which would otherwise change how the name is displayed.
 const UNSAFE_CHARS=/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -125,8 +153,11 @@ export function inflateRawBounded(input,expectedSize){const steps=inflateSteps(i
 // Same output as inflateRawBounded; yields to the event loop about every 1 MiB of output.
 export async function inflateRawAsync(input,expectedSize,ctx){const steps=inflateSteps(input,expectedSize);for(;;){const step=steps.next();if(step.done)return step.value;await checkpoint(ctx);}}
 async function inflateBlob(blob,size,expectedCRC,ctx){
+ // Backstop only: admission already rejects bloated entries from their directory sizes. This check runs before either the stream or the fallback arrayBuffer read.
+ require(blob.size<=deflateCompressedBound(size),'ZIP source compressed size exceeds its bound');
  let stream;
  try{stream=new DecompressionStream('deflate-raw');}catch{
+  // Fallback memory bound (accepted difference from a stream-only read): the whole compressed entry is held here, plus the output. The input is at most deflateCompressedBound(size) = size+ceil(size/8)+65536 bytes (checked above), and the output is at most size bytes (inflateSteps allocates it once). At the 96 MiB per-file limit that is at most 108 MiB+64 KiB of input and 96 MiB of output; the input exceeds a size-only read by at most ceil(size/8)+65536. This bounds this path only; it is not a peak-memory guarantee for the browser.
   const bytes=await inflateRawAsync(new Uint8Array(await blob.arrayBuffer()),size,ctx);require(((await bytesCRC(bytes,ctx))===expectedCRC),'ZIP source CRC failed');return new Blob([bytes]);
  }
  const reader=blob.stream().pipeThrough(stream).getReader(),parts=[];let length=0,crc=0xffffffff;
@@ -142,6 +173,12 @@ function entryFailure(error,name){
 // ctx (optional): {signal, onProgress}. Reads yield to the event loop between entries and stop when signal aborts.
 export async function readZip(blob,options={}){
  const cap=limits(options),ctx={signal:options.signal,onProgress:options.onProgress,firstReadDone:false};
+ limitRequire(options.skipped===undefined||Array.isArray(options.skipped),'Invalid ZIP limit: skipped');
+ limitRequire(options.ignored===undefined||Array.isArray(options.ignored),'Invalid ZIP limit: ignored');
+ ctx.skipped=options.skipped;ctx.canSkip=typeof options.canSkip==='function'?options.canSkip:()=>true;
+ // canIgnore(name,names) marks an entry as ignored metadata: it is neither budgeted nor listed as skipped, and its name is pushed to options.ignored.
+ ctx.ignored=options.ignored;ctx.ignoring=typeof options.canIgnore==='function';ctx.canIgnore=ctx.ignoring?options.canIgnore:()=>false;
+ ctx.requiredLimit=typeof options.requiredLimit==='function'?options.requiredLimit:null;
  try{
   if(!(blob instanceof Blob))throw fail('zip-invalid',TEXT.invalid,'input is not a Blob');
   if(blob.size<22)throw fail('zip-empty',TEXT.empty,'size '+blob.size+' bytes is below the 22-byte minimum');
@@ -159,13 +196,14 @@ export async function readZip(blob,options={}){
   if(name==='AbortError'){if(ctx.signal?.aborted)throw fail('zip-cancelled',TEXT.cancelled,'read cancelled');throw fail('zip-interrupted',TEXT.interrupted,'AbortError without a cancel request');}
   if(name==='RangeError'||error instanceof RangeError)throw fail('zip-memory',TEXT.memory,'RangeError: '+error.message);
   if(name==='QuotaExceededError')throw fail('zip-storage-full',TEXT.storage,'QuotaExceededError: '+error.message);
-  // Only structural defects are an invalid archive. Anything else is an unexpected fault and keeps its technical detail.
+  // Only structural defects are an invalid archive. Faults not classified above are unexpected and keep their technical detail.
   if(error instanceof StructureError)throw fail('zip-invalid',TEXT.invalid,String(error.message));
   throw fail('zip-unexpected',TEXT.unexpected,(name??'Error')+': '+String(error?.message??error));
  }
 }
 async function readZipEntries(blob,cap,ctx){
  report(ctx,'index');
+ // Reads up to the last 65,557 bytes to find the central directory.
  const tailOffset=Math.max(0,blob.size-65557);
  const tail=new Uint8Array(await blob.slice(tailOffset).arrayBuffer()),tailView=new DataView(tail.buffer);let end=-1;
  ctx.firstReadDone=true;
@@ -180,7 +218,7 @@ async function readZipEntries(blob,cap,ctx){
  if(count===65535||centralSize===0xffffffff||centralOffset===0xffffffff)throw fail('zip-zip64',TEXT.zip64,'ZIP64 archives are unsupported');
  if(count>cap.maxEntries)throw fail('zip-limit-count',TEXT.count(count,cap.maxEntries),'entry count '+count+' exceeds the limit '+cap.maxEntries);
  if(!(centralSize<=CENTRAL_LIMIT&&centralOffset+centralSize===eocd))throw fail('zip-directory-bounds',TEXT.directory,'central directory size '+centralSize+' at offset '+centralOffset+' does not end at the end record ('+eocd+')');
- const bytes=new Uint8Array(await blob.slice(centralOffset,eocd).arrayBuffer()),view=new DataView(bytes.buffer),entries=[],seen=new Set(),foldedSeen=new Map();let cursor=0,total=0;
+ const bytes=new Uint8Array(await blob.slice(centralOffset,eocd).arrayBuffer()),view=new DataView(bytes.buffer),entries=[],seen=new Set(),foldedSeen=new Map();let cursor=0;
  for(let i=0;i<count;i++){
   report(ctx,'check',i+1,count);await checkpoint(ctx);
   require(cursor+46<=bytes.length&&view.getUint32(cursor,true)===0x02014b50,'Malformed ZIP directory record');const flags=view.getUint16(cursor+8,true),method=view.getUint16(cursor+10,true),crc=view.getUint32(cursor+16,true),compressed=view.getUint32(cursor+20,true),size=view.getUint32(cursor+24,true),nameLength=view.getUint16(cursor+28,true),extraLength=view.getUint16(cursor+30,true),commentLength=view.getUint16(cursor+32,true),startDisk=view.getUint16(cursor+34,true),attrs=view.getUint32(cursor+38,true),offset=view.getUint32(cursor+42,true),endRecord=cursor+46+nameLength+extraLength+commentLength;
@@ -196,12 +234,40 @@ async function readZipEntries(blob,cap,ctx){
   const folded=key.normalize('NFC').toLowerCase();if(foldedSeen.has(folded)){const other=foldedSeen.get(folded);throw fail('zip-unsafe-name',TEXT.folded(shortName(other),shortName(key)),'Case or Unicode-form collision: '+shortName(other)+' and '+shortName(key),shortName(key));}
   foldedSeen.set(folded,key);seen.add(key);
   extraSafe(bytes.subarray(cursor+46+nameLength,cursor+46+nameLength+extraLength));
-  if(!(size<=cap.maxFileBytes&&compressed<=cap.maxFileBytes+65536))throw fail('zip-limit-file',TEXT.limitFile(cap.maxFileBytes,shortName(name)),'ZIP source exceeds file limit');
-  total+=size;if(total>cap.maxTotalBytes)throw fail('zip-limit-total',TEXT.limitTotal(cap.maxTotalBytes),'ZIP contents exceed total limit');
+  // Admission (skip or fail) is decided after the whole directory is read; see below. A skipped entry keeps its local-header checks. Skipped entries are never decompressed or checksummed for import.
   require(offset+30+nameLength+compressed<=centralOffset,'ZIP local entry exceeds data region');if(name.endsWith('/'))require(size===0,'ZIP directory contains data');
-  entries.push({name,nameBytes,flags,method,crc,compressed,size,offset});cursor=endRecord;
+  entries.push({name,nameBytes,flags,method,crc,compressed,size,offset,skipped:false});cursor=endRecord;
  }
  require(cursor===bytes.length,'Unexpected ZIP directory bytes');
+ // Which skippable entries are kept or skipped depends on the whole entry set: each entry's name (through canSkip, which also receives the whole name set), its declared unpacked size, the compressed size of a DEFLATE entry (the bloated check), the Finder-metadata decision (canIgnore, which also reads the whole name set; an ignored entry uses no budget), and the other entries' names and sizes. It does not depend on ZIP entry order. Duplicate paths and names that collide after NFC
+ // normalization and case folding are rejected while the directory is read, so each name is unique in the sort below and the size key is only a fallback. Entries that cannot be skipped (canSkip false, e.g. the note's Markdown text) are admitted first
+ // and reserve the unpacked budget. Skippable entries are then admitted in a canonical order (NFC-normalized path, then declared size) against what remains.
+ // Only the order of the returned file list follows the archive; a failing entry named in an error may depend on archive order.
+ // Ignored metadata is decided from the full name set before any budgeting, so it cannot consume the unpack budget or appear in the skipped list.
+ const names=new Set(entries.map(entry=>entry.name));
+ for(const entry of entries){if(!entry.name.endsWith('/')&&ctx.canIgnore(entry.name,names)){entry.ignored=true;ctx.ignored?.push(entry.name);}}
+ // Bloated DEFLATE data (compressed size above deflateCompressedBound of the declared size) is refused from the directory alone. A required entry fails with zip-damaged-entry; a skippable one is listed with reason 'damaged' and not budgeted.
+ const bloated=entry=>entry.method===8&&entry.compressed>deflateCompressedBound(entry.size);
+ const damagedError=entry=>fail('zip-damaged-entry',TEXT.bloated(shortName(entry.name)),'Compressed size '+entry.compressed+' exceeds the bound '+deflateCompressedBound(entry.size)+' for declared size '+entry.size,shortName(entry.name));
+ let reserved=0;
+ for(const entry of entries){
+  if(entry.ignored||ctx.canSkip(entry.name,names))continue;
+  if(bloated(entry))throw damagedError(entry);
+  if(fileLimitFailure(cap,entry))throw limitError(cap,entry);
+  if(reserved+entry.size>cap.maxTotalBytes)throw totalError(cap,ctx.ignoring);
+  // Optional per-entry limit for a required entry (requiredLimit(name,names)). Decided from the directory size, before the local headers and entry data are read in the loop below.
+  const requiredLimit=ctx.requiredLimit?.(entry.name,names);
+  if(requiredLimit!==undefined&&entry.size>requiredLimit){const e=fail('zip-limit-file',TEXT.limitFile(requiredLimit,shortName(entry.name)),'ZIP source exceeds required-entry limit',entry.name);e.entrySize=entry.size;e.requiredLimit=requiredLimit;throw e;}
+  reserved+=entry.size;
+ }
+ // Canonical admission order for skippable entries: ordinary attachments first (NFC path, then declared size), orphan ._ candidates last, so one can never displace an ordinary attachment.
+ const orphan=entry=>isOrphanAppleDouble(entry.name,names);
+ const skippable=entries.filter(entry=>!entry.ignored&&ctx.canSkip(entry.name,names)).sort((a,b)=>{const ca=orphan(a)?1:0,cb=orphan(b)?1:0;if(ca!==cb)return ca-cb;const x=a.name.normalize('NFC'),y=b.name.normalize('NFC');return x<y?-1:x>y?1:a.size-b.size;});
+ for(const entry of skippable){
+  const kind=bloated(entry)?'damaged':fileLimitFailure(cap,entry)?'file':reserved+entry.size>cap.maxTotalBytes?'total':null;
+  if(!kind){reserved+=entry.size;continue;}
+  entry.skipped=skipOrFail(ctx,entry.name,names,{size:entry.size,kind},kind==='damaged'?damagedError(entry):kind==='file'?limitError(cap,entry):totalError(cap,ctx.ignoring));
+ }
  const ordered=[...entries].sort((a,b)=>a.offset-b.offset);let previousEnd=0;
  for(const entry of ordered){
   await checkpoint(ctx);
@@ -214,7 +280,9 @@ async function readZipEntries(blob,cap,ctx){
  const fileNames=new Set(entries.filter(e=>!e.name.endsWith('/')).map(e=>e.name));for(const entry of entries){let parent=entry.name.replace(/\/$/,'');while(parent.includes('/')){parent=parent.slice(0,parent.lastIndexOf('/'));require(!fileNames.has(parent),'ZIP file/directory path conflict');}}
  const result=[];let index=0;
  for(const entry of entries){
-  index++;report(ctx,'read',index,entries.length);await checkpoint(ctx);
+  index++;report(ctx,'read',index,entries.length);
+  if(entry.skipped||entry.ignored)continue;
+  await checkpoint(ctx);
   try{
    const compressed=blob.slice(entry.dataOffset,entry.dataOffset+entry.compressed);let data;
    if(entry.method===0){require(entry.compressed===entry.size,'Stored ZIP size differs');require(await blobCRC(compressed,ctx)===entry.crc,'ZIP source CRC failed');data=compressed;}

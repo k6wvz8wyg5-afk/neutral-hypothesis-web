@@ -119,13 +119,15 @@ export function validateLesson(lesson) {
   }
   if (lesson.currentActivity !== undefined) fail(ACTIVITIES.has(lesson.currentActivity), 'Invalid selected practice activity.');
   if (lesson.preparationHistory !== undefined) fail(Array.isArray(lesson.preparationHistory), 'Invalid embedded preparation history.');
+  // Attachments from a note import that were not kept offline: {name (at most 60 characters, no control characters), sizeBytes, reason ('file', 'total' or 'damaged')}. Earlier builds had no skippedAttachments handling, so this field was absent there; this build reads it.
+  if (lesson.skippedAttachments !== undefined) fail(Array.isArray(lesson.skippedAttachments) && lesson.skippedAttachments.length <= 2000 && lesson.skippedAttachments.every(s => plain(s) && typeof s.name === 'string' && s.name.length > 0 && s.name.length <= 60 && !/[\u0000-\u001f\u007f-\u009f]/u.test(s.name) && Number.isSafeInteger(s.sizeBytes) && s.sizeBytes >= 0 && (s.reason === 'file' || s.reason === 'total' || s.reason === 'damaged')), 'Invalid skipped attachment list.');
   const text = canonicalJSON(activeLesson(lesson));
   fail(encoder.encode(text).length <= STORAGE_LIMITS.lessonBytes, 'Active lesson metadata exceeds 4 MiB. Use a smaller source/preparation batch; prior snapshots remain separately retained.');
   return JSON.parse(text);
 }
 export function validateFileRecord(file) {
   fail(plain(file) && validID(file.id) && validID(file.lessonID) && typeof file.originalName === 'string' && file.originalName && file.originalName.length <= 1024 && !/[\u0000-\u001f]/u.test(file.originalName), 'Invalid backup source metadata.');
-  fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), 'Invalid source size/type/checksum; this version supports 96 MiB per file.');
+  fail(Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= STORAGE_LIMITS.fileBytes && typeof file.type === 'string' && file.type.length <= 200 && /^[a-f0-9]{64}$/.test(file.sha256), `Invalid source size/type/checksum; this version supports ${STORAGE_LIMITS.fileBytes / 1048576} MiB per file.`);
   if (file.offline !== undefined) fail(typeof file.offline === 'boolean', 'Invalid source offline status.');
   if(file.externalLocation!==undefined)fail(typeof file.externalLocation==='string'&&file.externalLocation.length<=2048,'Invalid external source location label.');
   if(file.offline===false)fail(!Object.hasOwn(file,'blob')&&!Object.hasOwn(file,'base64')&&!Object.hasOwn(file,'archivePath')&&file.role!=='preservedNativeMetadata','External source must have no local Blob; native metadata must stay offline.');
@@ -245,9 +247,10 @@ function walkReferences(value, visit, key = '') {
   if (Array.isArray(value)) value.forEach(item => walkReferences(item, visit));
   else if (plain(value)) for (const [name, child] of Object.entries(value)) walkReferences(child, visit, name);
 }
-export // Deletion scans only dependency identities. Legacy-invalid fields must not
-// prevent reducing local storage; an incomplete dependency scan still refuses.
-function collectDeletionReferences(value, visit) {
+// Deletion scans only dependency identities and does not validate the fields it walks, so a legacy-invalid value
+// (for example a non-string fileID) is not visited and does not stop a deletion. The scan refuses only when its node
+// budget (STORAGE_LIMITS.backupJSONNodes) is exhausted, because an incomplete dependency scan could delete a shared source.
+export function collectDeletionReferences(value, visit) {
   const stack=[{value,key:''}],seen=new WeakSet();let remaining=STORAGE_LIMITS.backupJSONNodes;
   while(stack.length){
     fail(--remaining>=0,'Source dependency scan exceeds its safe limit. No imports were deleted.');
@@ -404,7 +407,7 @@ async function prepareFiles(lessonID, inputs) {
       validateFileRecord(record);prepared.push(record);continue;
     }
     const blob = input instanceof Blob ? input : input?.blob; fail(blob instanceof Blob, 'A source file could not be read. No files were added.'); total += input.offline===false?0:blob.size;
-    fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, 'Source files must be at most 96 MiB each and 256 MiB per library. No files were added.');
+    fail(blob.size <= STORAGE_LIMITS.fileBytes && total <= STORAGE_LIMITS.batchBytes, `Source files must be at most ${STORAGE_LIMITS.fileBytes / 1048576} MiB each and ${STORAGE_LIMITS.batchBytes / 1048576} MiB per library. No files were added.`);
     const originalName = input.name || input.originalName || 'Untitled source';
     fail(input.originalNames === undefined || Array.isArray(input.originalNames), 'Invalid source aliases.');
     fail(input.sourceRelativePaths === undefined || Array.isArray(input.sourceRelativePaths), 'Invalid original note source paths.');

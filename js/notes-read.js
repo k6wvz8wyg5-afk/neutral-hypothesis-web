@@ -4,7 +4,7 @@
 import {ZipError} from './zip.js';
 
 const DEFAULT_ACTION='Export the note again as a ZIP, then choose the new file. Nothing was imported.';
-// Shown as a toast (#notice) by app.js, not in the inline alert: the pinned browser QA harness waits for this exact text there.
+// Shown as a toast (#notice) by app.js, not in the inline alert.
 export const DRAFT_CONFLICT_MESSAGE='Finish or discard your unfinished source draft before importing an Apple Note.';
 export const DRAFT_CONFLICT_ACTION='Choose Resume draft on Your songs, save or discard the draft, then choose the ZIP again.';
 
@@ -56,7 +56,7 @@ export function createNoteReader(readFn){
 }
 
 // One import at a time: the read, then the post-read analysis. Starting another import, cancel() and leaving the screen end the current one in both phases.
-// run() never throws. It resolves to {status:'ready',bundle,analysis}, {status:'failed',error} or {status:'stale'} (superseded, cancelled or left the screen: show nothing).
+// run() does not reject for read or analysis failures. It resolves to {status:'ready',bundle,analysis}, {status:'failed',error} or {status:'stale'} (superseded, cancelled or left the screen: show nothing). An exception thrown by the caller's isOnScreen callback is not caught here.
 export function createNoteImportSession(readFn){
   const reader=createNoteReader(readFn);
   let current=null;
