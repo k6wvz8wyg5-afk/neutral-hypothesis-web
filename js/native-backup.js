@@ -4,7 +4,7 @@
  */
 import { STORAGE_LIMITS, canonicalJSON, validateImportPlanShape } from './storage.js';
 import { convertLPCMCAF, CAFConversionError } from './caf.js';
-import { restoreSustainFlags } from './music.js';
+import { stripFootnoteMarkers } from './music.js';
 
 const MAX_ARCHIVE = Math.min(64 * 1024 * 1024, STORAGE_LIMITS.backupBytes);
 const MAX_HEADER = 32 * 1024 * 1024;
@@ -145,7 +145,7 @@ export function mapPhrase(phrase, variantID, issues, location) {
     issues.push(`${location}: no saved four-activity label; mapped provisionally to ${activity}.`);
   }
   const profile = mapProfile(phrase.practiceProfile, issues, location);
-  const mapped = {id: phrase.id.toLowerCase(), nativeVariantID: variantID.toLowerCase(), title: phrase.title, activity, nativeWorkspace: phrase.manodharmaWorkspace ?? null, events: restoreSustainFlags(events, phrase.originalNotation, profile), source: sourceDescription(phrase.practiceSource ?? phrase.foundationSource), originalNotation: phrase.originalNotation, generated: Boolean(phrase.varisaiChoice || phrase.practiceSource?.teacher === 'App-generated exercise; not guru-authored' || (phrase.foundationSource?.source ?? '').startsWith('App-generated ')), varisaiChoice: phrase.varisaiChoice ?? null, freeTime: phrase.freeTime === true, boundaryIndices, profile};
+  const mapped = {id: phrase.id.toLowerCase(), nativeVariantID: variantID.toLowerCase(), title: stripFootnoteMarkers(phrase.title), activity, nativeWorkspace: phrase.manodharmaWorkspace ?? null, events, source: sourceDescription(phrase.practiceSource ?? phrase.foundationSource), originalNotation: phrase.originalNotation, generated: Boolean(phrase.varisaiChoice || phrase.practiceSource?.teacher === 'App-generated exercise; not guru-authored' || (phrase.foundationSource?.source ?? '').startsWith('App-generated ')), varisaiChoice: phrase.varisaiChoice ?? null, freeTime: phrase.freeTime === true, boundaryIndices, profile};
   if (phrase.practiceBPM !== undefined) { requireThat(finite(phrase.practiceBPM) && phrase.practiceBPM >= 20 && phrase.practiceBPM <= 400, 'invalid source phrase tempo.'); mapped.bpm = phrase.practiceBPM; }
   if (phrase.eduppu) { mapped.eduppu = rational(phrase.eduppu, 'eduppu', true); if (mapped.eduppu !== 0) issues.push(`${location}: native eduppu is retained; check pickup/count-in before using the web guide.`); }
   if(phrase.practiceTala)issues.push(`${location}: native phrase-specific tala is retained in original metadata; web cycle display uses the lesson setting. Confirm pulses before listening.`);
@@ -266,7 +266,7 @@ export async function previewNativeBackup(input) {
       const {generatedGuidePreview, packagedGuideTrial, referenceTuning, settings: nativeSettings, ...retained} = copy(t);
       return {...retained, nativeLessonID: t.lessonID, lessonID: id, settings: mapSettings(nativeSettings, issues, `${location} / take ${t.filename}`), nativeFileID: `${id}-media-${entries.get(t.filename).sha256.slice(0, 20)}-${UTF8.encode(t.filename).length}`};
     });
-    const lesson = {id, title: native.title.trim() || 'Untitled native lesson', originalText: native.originalText, phrases: active?.phrases ?? [], profile: active?.profile ?? null, settings, selections, variants, activeVariantID: active?.id ?? null, currentActivity: ACTIVITIES.has(native.settings.selectedPracticeActivity) ? native.settings.selectedPracticeActivity : 'varisai', nativeTakes: takes, originalNative: {format:'NeutralHypothesisNativeMetadataReference',nativeMetadataFileID:`${prefix}-${library.lessons[0].id}-native-metadata`,metadataSHA256,nativeLessonID:native.id}, nativeArchiveSHA256: archiveSHA256, nativeMetadataSHA256: metadataSHA256, createdAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), updatedAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), fileIDs: []};
+    const lesson = {id, title: stripFootnoteMarkers(native.title.trim()) || 'Untitled native lesson', originalText: native.originalText, phrases: active?.phrases ?? [], profile: active?.profile ?? null, settings, selections, variants, activeVariantID: active?.id ?? null, currentActivity: ACTIVITIES.has(native.settings.selectedPracticeActivity) ? native.settings.selectedPracticeActivity : 'varisai', nativeTakes: takes, originalNative: {format:'NeutralHypothesisNativeMetadataReference',nativeMetadataFileID:`${prefix}-${library.lessons[0].id}-native-metadata`,metadataSHA256,nativeLessonID:native.id}, nativeArchiveSHA256: archiveSHA256, nativeMetadataSHA256: metadataSHA256, createdAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), updatedAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), fileIDs: []};
     const owners = new Map();
     for (const attachment of native.attachments) {
       const originalName = attachment.originalFilename ?? attachment.filename, prior = owners.get(attachment.filename);

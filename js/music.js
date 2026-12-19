@@ -77,6 +77,16 @@ export function isReservedImportMetadataLine(line) {
 // identity/path at all. Empty declaration values still prevent silent fallback.
 // Match all JavaScript/source-text line terminators; raw file/page strings are
 // retained separately, while the prepared reading uses normalized boundaries.
+// Removes reference footnote markers only ([a], [1], [b], [12], [note 1], [citation needed]); other brackets such as
+// "[Teacher]" are user content and are kept. Swaras adjacent to a marker are kept. Only the spaces the removal creates are
+// collapsed: a marker between two spaces leaves one space, and a marker at either end leaves no stray space.
+const FOOTNOTE_MARKER_PATTERN = /( ?)\[(?:[a-z]|\d{1,3}|note \d+|citation needed)\]( ?)/gi;
+export function stripFootnoteMarkers(text) {
+  if (typeof text !== 'string') return text;
+  let removed = false;
+  const cleaned = text.replace(FOOTNOTE_MARKER_PATTERN, (match, before, after) => { removed = true; return before || after ? ' ' : ''; });
+  return removed ? cleaned.trim() : text;
+}
 export function sourceLines(sourceText) {
   return String(sourceText ?? '').split(/\r\n?|\n|\u2028|\u2029/);
 }
@@ -265,8 +275,9 @@ export function parseNotation(text, profile = null, { sourceConvention = true } 
     if (sourceConvention && [';', ',', '-'].includes(name)) name = '_';
     if (name === '_') {
       if (octave) { problem('Rests have no register.'); continue; }
-      // A hyphen in the song convention stays a silent rest (playback unchanged); the sustain flag only lets movement proposals bridge it.
-      events.push({ id: uuid(), kind: 'rest', beats, ...(dashSustain && sourceConvention ? { sustain: true } : {}) }); previous = null; continue;
+      // A hyphen in the song convention stays a silent rest (playback unchanged). Its sustain flag lets movement proposals bridge it;
+      // every other rest (_ ; ,) is marked explicitRest and is never bridged.
+      events.push({ id: uuid(), kind: 'rest', beats, ...(dashSustain && sourceConvention ? { sustain: true } : { explicitRest: true }) }); previous = null; continue;
     }
     if (name === '-') {
       if (!previous || octave) { problem('A hold needs a preceding pitch.'); continue; }
@@ -420,7 +431,7 @@ function heading(text) {
     if (depth) continue;
     if (char === ':' || char === '：' || char === '—' || char === '–' || (char === '-' && /\s/.test(text[i - 1] ?? '') && /\s/.test(text[i + 1] ?? ''))) { separator = i; length = 1; break; }
   }
-  const title = (separator >= 0 ? text.slice(0, separator) : text).replace(/^[#\s]+|\s+$/g, '');
+  const title = stripFootnoteMarkers((separator >= 0 ? text.slice(0, separator) : text).replace(/^[#\s]+|\s+$/g, ''));
   const head = title.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
   if (separator < 0 && !/^\s*#/.test(text) && !/^(?:song|notation|swaras|pallavi|anupallavi|charanam|chitta\s*swara(?:m|s)?|muktayi|ettugada|alapana(?:i)?|kalpana\s*swara(?:m|s)?|swara\s*kalpana|swarakalpana)(?:\s*\d+)?(?:\s*\([^)]*\))?$/.test(head)) return null;
   const inline = separator >= 0 ? text.slice(separator + length).trim() : null;
@@ -438,9 +449,10 @@ function boundedIssues(issues) {
   return [...beginning, `${unique.length - beginning.length - ending.length} additional preparation notices are omitted from this summary. Original source is retained; complete coverage is not established.`, ...ending];
 }
 export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true } = {}, catalog = []) {
+  title = stripFootnoteMarkers(title);
   if (typeof title !== 'string' || !title.trim()) throw new Error('Enter a song title.');
   if (typeof sourceText !== 'string' || new TextEncoder().encode(sourceText).length > 2_000_000) throw new Error('Prepare up to 2 MB of extracted text at a time; original files remain retained.');
-  const settings = normalizedSettings(inputSettings), lines = sourceLines(sourceText), issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
+  const settings = normalizedSettings(inputSettings), lines = sourceLines(sourceText).map(stripFootnoteMarkers), issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
   for (const activity of blocked) issues.push(`${activity}: imported source extraction is unresolved; no generated substitute will replace that material.`);
   const fields = lines.map(field).filter(Boolean);
   const declaredTempos = fields.filter(f => ['bpm', 'tempo'].includes(f.key)).map(f => Number(f.value));
@@ -574,7 +586,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
         phrase.source = 'App-generated timed path study; not guru-authored, not an authentic improvised performance, not a source transcription.';
         if (category === 'alapana') {
           const oldBoundaries = new Set(phrase.boundaryIndices), events = [], boundaryIndices = [];
-          phrase.events.forEach((event, i) => { events.push(event); if (oldBoundaries.has(i)) { boundaryIndices.push(events.length - 1); events.push({ id: uuid(), kind: 'rest', beats: 0.5 }); } });
+          phrase.events.forEach((event, i) => { events.push(event); if (oldBoundaries.has(i)) { boundaryIndices.push(events.length - 1); events.push({ id: uuid(), kind: 'rest', beats: 0.5, explicitRest: true }); } });
           phrase.events = events; phrase.boundaryIndices = boundaryIndices;
         }
         phrases.push(phrase);
@@ -584,36 +596,14 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
   issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');
   return { profile, phrases, issues: boundedIssues(issues), settings, sourceText };
 }
-// Sustain rests are the '-' tokens of the song convention (flagged by parseNotation). Real rests, holds and other events are not sustains.
-const isSustainRest = event => event?.kind === 'rest' && event.sustain === true;
-/**
- * Restores the sustain flag on saved rest events that were written before the flag existed (pre-v27 storage and native backups keep
- * only kind, beats and pitch fields). The phrase's own notation text names each token, so a fresh parse of that text is compared with the
- * saved events: the flag is copied only when the lengths match and every event matches the re-parse on kind, beats, name, register, cents and expressions, the text parses cleanly, and no saved event carries native-only or contour data.
- * Any mismatch, missing notation or missing profile returns the saved events unchanged (no flag is invented). Playback is not changed here.
- */
-// Pitch and timing fields that parseNotation produces: pitch {name, octave, cents, beats, expressions}; hold {name, octave, cents, beats}; rest {beats, sustain}.
-// Phrase/event boundary flags are structure, not notation output: restoration does not change them and transitions still stop at them by index, so they are not compared.
-// Saved fields notation cannot reproduce (nativeExpressions, contour) make an event unverifiable, so it blocks the restore.
-const sameNumber = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-9;
-function savedEventMatchesNotation(saved, fresh) {
-  if (!saved || !fresh || saved.kind !== fresh.kind || !sameNumber(saved.beats, fresh.beats)) return false;
-  if (fresh.kind !== 'rest' && (saved.name !== fresh.name || saved.octave !== fresh.octave || !sameNumber(saved.cents, fresh.cents))) return false;
-  if (JSON.stringify(saved.expressions ?? []) !== JSON.stringify(fresh.expressions ?? [])) return false;
-  return !(saved.nativeExpressions?.length || saved.contour?.length);
-}
-export function restoreSustainFlags(events, originalNotation, profile) {
-  if (!Array.isArray(events) || typeof originalNotation !== 'string' || !profile || !events.some(e => e?.kind === 'rest' && e.sustain !== true)) return events;
-  const parsed = parseNotation(originalNotation, profile);
-  if (parsed.issues.length || parsed.events.length !== events.length) return events;
-  const aligned = events.every((e, i) => savedEventMatchesNotation(e, parsed.events[i]));
-  if (!aligned) return events;
-  return events.map((e, i) => (e.kind === 'rest' && e.sustain !== true && parsed.events[i].sustain === true ? { ...e, sustain: true } : e));
-}
-// Index of the nearest event before `index` that is not a sustain rest; -1 when none.
+// A stored rest can be bridged by movement proposals unless it is marked explicitRest (real rests _ ; , written by parseNotation or
+// the native mapping). Sustain dashes carry sustain:true; legacy saved rests carry no flag and are bridged too. The rule reads only the
+// stored events: no re-parse of originalNotation, so saved and combined-source phrases behave the same. Playback is unchanged: rests stay silent.
+const isBridgeableRest = event => event?.kind === 'rest' && event.explicitRest !== true;
+// Index of the nearest event before `index` that is not a bridgeable rest; -1 when none.
 function soundedPredecessorIndex(events, index) {
   let j = index - 1;
-  while (j >= 0 && isSustainRest(events[j])) j--;
+  while (j >= 0 && isBridgeableRest(events[j])) j--;
   return j;
 }
 // True when any boundary index lies in [from, to] (inclusive).
@@ -627,7 +617,7 @@ function soundedChainIndices(events, boundaries, start, length) {
   for (let n = 1; n < length; n++) {
     const from = chain.at(-1);
     let next = from + 1;
-    while (next < events.length && isSustainRest(events[next])) next++;
+    while (next < events.length && isBridgeableRest(events[next])) next++;
     if (next >= events.length || boundaryWithin(boundaries, from, next - 1)) return null;
     chain.push(next);
   }
@@ -666,8 +656,8 @@ export function proposeContours(phrase, profile, mode = 'connectedPath', inputSe
   if (phrase.freeTime) return { phrase: result, appliedRuleIDs, issues: ['Source alapana is free-time: exact contour timing needs a separate explicit timing draft.'] };
   if (mode === 'plain' || !mode) return { phrase: result, appliedRuleIDs, issues };
   const boundaries = new Set([...(phrase.boundaryIndices ?? []), ...phrase.events.flatMap((e, i) => e.boundary ? [i] : [])]);
-  // Scan events: saved rests from the song '-' convention get their sustain flag back (see restoreSustainFlags). Destinations are still written to result.events.
-  const scan = restoreSustainFlags(phrase.events, phrase.originalNotation, profile);
+  // Scan the stored events directly (see isBridgeableRest). Destinations are still written to result.events.
+  const scan = phrase.events;
   if (mode === 'connectedPath') {
     const pairs = new Set([profile.ascending, profile.descending].flatMap(path => path.slice(1).map((n, i) => `${path[i].name}:${n.name}:${path[i].octave - n.octave}`)));
     for (let i = 1; i < result.events.length; i++) {

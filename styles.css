@@ -19,6 +19,8 @@ body>p:last-child{margin-bottom:calc(max(140px, var(--transport-h) + 28px) + env
 /* v27 Reference style: inline availability text inside the Pitch movement card (not a toast). */
 .movement-status{margin:8px 0 0;font-size:.85rem;color:#775735}
 .movement-status:empty{display:none}
+/* v28: a Reference style select with fewer than two valid options is disabled and dimmed; its reason stays visible under it. */
+#movement-mode.movement-off{opacity:.6}
 /* Notices never take taps from the controls they sit over. */
 .toast{pointer-events:none}
 /* v27: a toast shows at most two lines (line clamp; padding included in the 3em + 30px cap). [hidden] still hides it. */
