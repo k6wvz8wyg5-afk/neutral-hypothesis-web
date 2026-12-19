@@ -508,6 +508,44 @@ const OTHER_TEMPLATES = [
     key: 'category-no-generated-study', perName: true, re: /^(sarali|jantai|dhattu|alankara|alapana|kalpanaSwara|ascendingDescending|song|upperRegister|lowerRegister): (.*)$/, file: 1,
     text: (file) => `${file}: no generated study fits the selected range, so none was made for this activity. Widen the range in the practice settings, or use the explicit notation in the reading.`,
   },
+  // v27 additions: shapes found in the producer audit that had no template (page-level extraction failure, page OCR/native
+  // reading reasons, stored raga-alignment notices, explicit-path identity, the foundation-source errors, movement reasons).
+  {
+    key: 'page-extraction-failed', re: /^(.*?): page (\d+) extraction failed \(/, file: 1,
+    text: (file) => `${file}: a page could not be read, so no text was taken from it. The original is kept; check that the page opens, or add its notation as text in the note.`,
+  },
+  {
+    key: 'page-ocr-reading-conflict', re: /^(.*?): page \d+: (?:Conflicting source-study conventions|OCR omitted or changed locally declared|Multiple source section headings cannot be placed|OCR contains extra pitches|Equal notation counts)/, file: 1,
+    text: (file) => `${file}: the OCR and native readings of a page conflict or cannot be combined. Both raw readings are kept; correct the reading in the note before relying on the study.`,
+  },
+  {
+    key: 'saved-raga-paths-incomplete', re: /^Saved raga paths were incomplete\./, file: null,
+    text: () => 'Saved raga paths were incomplete. The generated exercises use the raga outline resolved from the current reading. Check the raga paths against your source before relying on them.',
+  },
+  {
+    key: 'saved-raga-conflict', re: /^Saved (?:pitch anchors|raga identity|raga path|raga octave limits) conflict/, file: null,
+    text: () => 'A saved raga setting conflicts with the resolved raga outline. Check the saved raga paths, or choose an explicit catalog override before generating exercises.',
+  },
+  {
+    key: 'explicit-path-identity', re: /^The name “.*” is not recognized in the nominal catalog\./, file: null,
+    text: () => 'A raga name in the explicit paths is not in the nominal catalog. This draft uses only your explicit paths; the raga identity and grammar are not confirmed.',
+  },
+  {
+    key: 'jagan-qualifier', re: /^Jaganmohini has an unrecognized qualifier\./, file: null,
+    text: () => 'The Jaganmohini name has a qualifier that is not recognized. Correct the raga name or choose an explicit catalog profile.',
+  },
+  {
+    key: 'no-raga-paths-first', re: /^Resolve this song’s ascending and descending raga paths first\./, file: null,
+    text: () => 'The song needs its ascending and descending raga paths. Name the raga or declare its paths in your note.',
+  },
+  {
+    key: 'movement-no-context', re: /^No (?:eligible consecutive-swara transitions|eligible contextual phrase match|app-designed contextual study)/, file: null,
+    text: () => 'No movement context could be applied to this phrase. Compare the gamakas with your source if you need them.',
+  },
+  {
+    key: 'foundation-source', re: /^(?:Unresolved foundation source: |Incomplete source cycle: |Missing source rows\.|Conflicting upper and lower octave marks\.)/, file: null,
+    text: () => 'A guided study source could not be read, so that study was not made from it. Check the source rows and notation in the note.',
+  },
 ];
 
 // Row messages carry a page suffix ("name.pdf · revision x · page 3"); it is removed from the group key.
@@ -639,27 +677,243 @@ export function verifyGrouping(input, result) {
   return { ok: problems.length === 0, problems };
 }
 
-// Catch-all text: the original message plus one action, so an unmatched message still says what to do.
-const OTHER_ACTION = 'Open the original source and check this item before relying on the draft.';
-function otherText(item) {
-  return `${typeof item === 'string' ? item : JSON.stringify(item)} ${OTHER_ACTION}`;
+// Top-level categories (v27). Every raw line is assigned to exactly one category at render time, so saved songs collapse
+// without re-import. Each category has one action; a category whose lines are all one kind keeps that kind's own action text.
+export const CATEGORY_TEXT = {
+  attachments: 'Some attached files were not read as notation, or are not stored in the app. Open Show details, check each named file, and add its notation as text in the note if you need it to play.',
+  'text-reading': 'Some pages or files were read by OCR, or gave no usable text. Compare each named page with the original before relying on its notation, and add any notation that was not read as text in the note.',
+  'source-lines': 'Some source lines need a check before they play. Open Show details, compare each named line with the source, and correct it in the reviewed reading.',
+  'drafts-provenance': 'Draft readings, pitch anchors, example notices and source credits need comparing with the original before you rely on them. Open Show details to see each named item.',
+  'raga-and-profile': 'The raga, Mela or path declarations need a check. Choose the raga in the practice settings or correct the declaration in the source, then prepare again.',
+  'studies-and-exercises': 'Some generated studies or exercises could not be made from this source. Change the practice range or the raga, or write the material as explicit notation in the note.',
+  'native-metadata': 'Saved native-app metadata is kept for reference and may not match web playback. Compare each named item with the native app before relying on it.',
+  'other-notes': 'Other notes: open Show details and review each line before relying on these drafts.',
+};
+export const OTHER_CATEGORY = 'other-notes';
+// v27: short action phrase per kind (<= 90 characters, no file names). Used only for a mixed category's "What to do:" list; a category
+// whose lines are all one kind keeps that kind's full action text. Keys: classify() kind, or "row:" plus the row template key.
+export const SHORT_ACTION = {
+  'pdf-order': 'Compare each PDF with its original; text order and octave marks may be wrong.',
+  'no-text': 'Add these pages’ notation as text in the note; the originals are kept.',
+  'ocr-failed': 'Add these pages’ notation as text in the note; OCR could not read them.',
+  'ocr-read': 'Compare OCR-read pages with the originals: swaras, octaves and rhythm.',
+  'filename-activity': 'Check the activity headings in the sources; they came from filenames.',
+  'outside-app': 'Load the attachments kept outside the app from Files or iCloud Drive.',
+  'row:leading-hyphen': 'Check source timing; lines starting with a hyphen play as silent gaps.',
+  'row:punctuation': 'Check the source; commas, semicolons and hyphens play as silent gaps.',
+  'row:swara-missing': 'Correct swara spellings to ones the raga profile defines exactly once.',
+  'row:unsupported-token': 'Correct the unrecognised tokens in the reviewed reading.',
+  'row:register': 'Check the register of lines outside the preferred range.',
+  'row:source-tonic': 'Set Sa in the practice settings to match the source tonic.',
+  'row:unresolved-tempo': 'Correct the source tempo (20–400 BPM); the selected tempo is used.',
+  'row:song-heading': 'Compare the headings and the notation below them with the source.',
+  'row:same-line-section': 'Move section labels to their own line with a supported heading.',
+  'row:unresolved-activity-heading': 'Rename the heading to a supported activity heading.',
+  'row:unknown-source-heading': 'Add a supported activity heading above the unclassified rows.',
+  'row:notation-placeholder': 'Replace the question-mark placeholders with the intended notation.',
+  'row:latin-syllables': 'Rewrite Latin swara syllables in numbered notation, such as S R G.',
+  'row:non-latin-notation': 'Transliterate non-Latin or dotted notation into numbered notation.',
+  'row:unknown-heading-notation': 'Add a supported activity heading above the notation.',
+  'row:row-over-4096': 'Split rows over 4096 events into shorter rows in the reviewed reading.',
+  'row:expression-marks': 'Compare the expression marks with the original source.',
+  'row:no-pitched-notes': 'Check that the line has numbered swaras, or remove it.',
+  'row:generic': 'Check the named lines and correct them in the reviewed reading.',
+  'prepared-music-draft': 'Compare the draft’s register, timing and expression with the source.',
+  'nominal-pitch-anchors': 'Compare the pitch anchors and paths with the source’s raga grammar.',
+  'corrected-reading': 'Put any needed study as explicit notation in the corrected reading.',
+  'nominal-catalog-override': 'Review the nominal catalog override before saving.',
+  'saved-raga-paths-reused': 'Check the reused raga paths against your source.',
+  'example-private-source': 'Import the referenced example PDFs separately if you need them.',
+  'example-illustrative': 'This is illustrative notation; do not use it as a transcription.',
+  'source-rows-over-256': 'Split the source into shorter files and prepare each one.',
+  'notices-omitted': 'Check the original source for the omitted notices.',
+  'equivalent-documents': 'Check the original documents behind the combined choice.',
+  'rows-separate-clocks': 'Play each row on its own; its clock or size differs.',
+  'no-playable-song-reading': 'Add the song notation as explicit text in the note to make it play.',
+  'no-playable-source-song': 'Add the melody as text if you need it; exercises use the raga paths.',
+  'resolve-raga-paths': 'Choose the raga in the practice settings or declare its paths in the source.',
+  'free-time-alapana': 'Write a separate timing draft if you need exact contour timing.',
+  'no-app-contextual-study': 'Use explicit notation, or compare the gamakas with your source.',
+  'movement-experimental': 'Compare the experimental movement with the original performance.',
+  'no-eligible-phrase-context': 'Check the phrase markings in the source if you need the expression.',
+  'raga-choice': 'Choose the raga in the practice settings or declare it in the source.',
+  'raga-name-blank': 'Choose the intended raga profile in the practice settings.',
+  'more-than-one-raga': 'Choose the intended raga, or remove the extra declaration from the source.',
+  'melakarta-invalid': 'Correct the Melakarta declaration in the source and prepare again.',
+  'mela-override-not-applied': 'Correct or remove the invalid Mela declaration, then prepare again.',
+  'raga-mela-conflict': 'Correct the Mela or raga name in the source and prepare again.',
+  'mela-nominal-only': 'Check the parent raga in your source before relying on its exercises.',
+  'profile-override-bypassed-paths': 'Compare the saved or catalog paths with the source’s path text.',
+  'explicit-profile-override': 'Compare the selected profile with your source.',
+  'raga-not-in-catalog': 'Declare the raga’s ascending and descending paths in the source.',
+  'raga-override-imported': 'Compare the selected raga with your original source.',
+  'paths-needed': 'Declare both ascending and descending paths in the source, then prepare again.',
+  'paths-invalid-conflict': 'Correct the ascending and descending path declarations, then prepare again.',
+  'paths-from-S': 'Declare the paths from S to S′ and back explicitly.',
+  'explicit-paths-differ': 'Compare the explicit paths with your source before relying on them.',
+  'practice-tempo-override': 'Set the tempo you want in the practice settings.',
+  'source-tempos-conflict': 'Check the tempo against the source before relying on the timing.',
+  'source-tala-unresolved': 'Check the pulse count against the source.',
+  'activity-extraction-unresolved': 'Add this material as explicit notation in the note to use it.',
+  'source-derived-drafts': 'Compare the provisional drafts with the original before relying on them.',
+  'song-not-fully-read': 'Check the song-bound practice against the original attachments.',
+  'imported-page-label': 'Check the page order in the original before using page references.',
+  'logical-source-credit': 'Add the source credit in the source if you want it listed.',
+  'profile-validation-failed': 'Check the raga profile in the catalog, then prepare again.',
+  'counted-grid-symbols': 'Write the grid’s symbols out in the note or add a symbol key.',
+  'counted-grid-unreadable': 'Check the grid’s rows and symbols against the original.',
+  'sketch-outside-range': 'Widen the practice range or correct the sketch, then prepare again.',
+  'sketch-unreadable': 'Check the sketch against the original; the original remains available.',
+  'conflicting-swara-aliases': 'Use one spelling per swara in the source and prepare again.',
+  'extraction-failed': 'Check the file opens and is not protected, or add its notation as text.',
+  'rich-text-unsupported': 'Paste the plain note text, or import a PDF or plain-text copy.',
+  'audio-reference-only': 'Add the notation as text in the note if you need it to play.',
+  'file-format-unsupported': 'Use a plain-text file, a PDF or a supported image instead.',
+  'file-size-limit': 'Import a smaller file, or fewer files at once.',
+  'page-limit-64': 'Split the PDF into parts of 64 pages or fewer and import each part.',
+  'image-ocr-unavailable': 'Type or paste the notation from the image as text in the note.',
+  'batch-page-limit': 'Import the remaining pages as a separate file to read them.',
+  'filename-or-aliases-invalid': 'Rename the file to a short plain name and import it again.',
+  'revision-checksum-invalid': 'Import the file again.',
+  'local-file-unreadable': 'Import the file again from Files or iCloud Drive.',
+  'page-over-char-limit': 'Add that page’s notation as text in the note to use it.',
+  'page-null-characters': 'Add that page’s notation as text in the note to use it.',
+  'pdf-context-empty': 'Add any study notation as text in the note if you need it.',
+  'pdf-context-checksum': 'Import the PDF again, or add the study notation as text.',
+  'pdf-context-over-limit': 'Add the study notation as text in the note.',
+  'pdf-context-null-characters': 'Add the study notation as text in the note.',
+  'pdf-context-supplies-declarations': 'Check the later pages against the first-page declarations.',
+  'pdf-context-unavailable': 'Check the original PDF before relying on its later pages.',
+  'pdf-ocr-no-text': 'Open the original page and add its notation as text if needed.',
+  'both-readings-over-limit': 'Add the notation as text in the note.',
+  'native-path-octaves': 'Check the register of varisais from this path before using them.',
+  'native-context-rules': 'Check the native context rules against the source before generating exercises.',
+  'native-singing-range-missing': 'Set the singing range in the practice settings if your source has one.',
+  'native-queues-templates': 'Set the practice controls by hand if you need the saved queues.',
+  'native-speed-retained': 'Set the speed in the practice settings if you need another one.',
+  'native-range-retained': 'Check the notes against the singing range in your source.',
+  'native-contours-preserved': 'Check the expression data in the native file.',
+  'native-expression-no-contour': 'Check the gamaka against the source; the web guide cannot play it.',
+  'native-unplaced-expressions': 'Check the unplaced expressions in the native file before relying on the phrase.',
+  'native-activity-label-missing': 'Check the activity against the source heading.',
+  'native-eduppu': 'Check the pickup and count-in against the source.',
+  'native-phrase-tala': 'Confirm the pulses against the source before listening.',
+  'native-free-time': 'Use the saved unit durations as reference only.',
+  'native-lyric-alignment': 'Check the lyrics against the source; highlighting follows the notes.',
+  'native-variant-absent': 'Choose the intended variant in the practice settings.',
+  'native-activity-unresolved': 'Choose the activity again in the practice settings.',
+  'native-caf-no-wav': 'Play the original CAF in the native app, or import a WAV copy.',
+  'native-web-limit': 'Correct the native item to fit the web limit, then check it.',
+  'generated-study-unavailable': 'Change the practice range or raga, or write this as explicit notation.',
+  'varisai-option-unavailable': 'Change the raga or practice range, or write the exercise as explicit notation.',
+  'attachment-format': 'Add the notation as text in the note, or import a PDF or text copy.',
+  'quick-start-attachments': 'Open “Original note and files” and prepare all activities to read them.',
+  'page-over-extraction-limit': 'Split the file into smaller parts, or add that page’s notation as text.',
+  'page-one-study-context': 'Check page 1 of the original and write its declarations into the note.',
+  'expression-without-pitch': 'Place the expression mark after the note it applies to, or remove it.',
+  'study-cycle-count': 'Write one valid cycle-count declaration in the source study.',
+  'jaganmohini-profile-check': 'Compare the source raga paths with the profile, then prepare again.',
+  'song-exercise-input': 'Open the song again; if it remains, restore a verified backup.',
+  'category-no-generated-study': 'Widen the range in the practice settings, or use explicit notation.',
+};
+
+// v27: short headline for a mixed category's bullet (the full CATEGORY_TEXT is kept for other uses).
+export const CATEGORY_HEADLINE = {
+  attachments: 'Some attached files were not read as notation or are not stored in the app.',
+  'text-reading': 'Some pages or files were read by OCR or gave no usable text.',
+  'source-lines': 'Some source lines need a check before they play.',
+  'drafts-provenance': 'Draft readings, pitch anchors and source credits need a check.',
+  'raga-and-profile': 'The raga, Mela or path declarations need a check.',
+  'studies-and-exercises': 'Some generated studies or exercises could not be made from this source.',
+  'native-metadata': 'Saved native-app metadata may not match web playback.',
+  'other-notes': 'Other notes need a review.',
+};
+// Mixed bullets stay near this length; actions past the limit are left to Show details (every raw line stays there).
+export const MIXED_TEXT_LIMIT = 320;
+
+// Short action for one line's kind; unknown kinds fall back to the category's first short action.
+function shortActionKey(info) {
+  if (info.kind === 'row') return info.template ? `row:${info.template.key}` : 'row:generic';
+  return info.kind;
 }
 
+
+// Category of each classified kind (classify() kind, or template key). Native metadata keys share the "native-" prefix.
+const CATEGORY_OF = {};
+function assignCategory(category, keys) { for (const key of keys) CATEGORY_OF[key] = category; }
+assignCategory('attachments', ['outside-app', 'attachment-format', 'file-format-unsupported', 'rich-text-unsupported', 'audio-reference-only',
+  'file-size-limit', 'image-ocr-unavailable', 'local-file-unreadable', 'filename-or-aliases-invalid', 'revision-checksum-invalid', 'quick-start-attachments',
+  'song-not-fully-read']);
+assignCategory('text-reading', ['ocr-read', 'ocr-failed', 'pdf-order', 'no-text', 'pdf-ocr-no-text', 'both-readings-over-limit', 'page-over-char-limit',
+  'page-over-extraction-limit', 'page-null-characters', 'pdf-context-empty', 'pdf-context-checksum', 'pdf-context-over-limit', 'pdf-context-null-characters',
+  'pdf-context-supplies-declarations', 'pdf-context-unavailable', 'page-one-study-context', 'extraction-failed', 'page-extraction-failed', 'batch-page-limit',
+  'page-limit-64', 'page-ocr-reading-conflict']);
+assignCategory('source-lines', ['row', 'filename-activity', 'source-rows-over-256', 'practice-tempo-override', 'source-tempos-conflict', 'source-tala-unresolved']);
+assignCategory('drafts-provenance', ['prepared-music-draft', 'nominal-pitch-anchors', 'corrected-reading', 'movement-experimental', 'free-time-alapana', 'source-derived-drafts',
+  'no-eligible-phrase-context', 'expression-without-pitch', 'equivalent-documents', 'rows-separate-clocks', 'imported-page-label', 'logical-source-credit',
+  'example-private-source', 'example-illustrative']);
+assignCategory('raga-and-profile', ['raga-choice', 'raga-name-blank', 'more-than-one-raga', 'melakarta-invalid', 'mela-override-not-applied', 'raga-mela-conflict',
+  'mela-nominal-only', 'profile-override-bypassed-paths', 'explicit-profile-override', 'raga-not-in-catalog', 'raga-override-imported', 'paths-needed',
+  'paths-invalid-conflict', 'paths-from-S', 'explicit-paths-differ', 'profile-validation-failed', 'jaganmohini-profile-check', 'resolve-raga-paths',
+  'nominal-catalog-override', 'saved-raga-paths-reused', 'saved-raga-paths-incomplete', 'saved-raga-conflict', 'explicit-path-identity', 'jagan-qualifier',
+  'no-raga-paths-first']);
+assignCategory('studies-and-exercises', ['activity-extraction-unresolved', 'no-playable-song-reading',
+  'no-playable-source-song', 'no-app-contextual-study', 'movement-no-context', 'generated-study-unavailable', 'varisai-option-unavailable',
+  'category-no-generated-study', 'study-cycle-count', 'sketch-outside-range', 'sketch-unreadable', 'counted-grid-symbols', 'counted-grid-unreadable',
+  'conflicting-swara-aliases', 'song-exercise-input', 'foundation-source']);
+
+function categoryOf(info) {
+  if (!info) return OTHER_CATEGORY;
+  if (CATEGORY_OF[info.kind]) return CATEGORY_OF[info.kind];
+  if (String(info.kind).startsWith('native-')) return 'native-metadata';
+  return OTHER_CATEGORY;
+}
+
+// Identity of a line's kind, used to decide whether a category's lines are all one kind (and so keep that kind's action text).
+function kindIdOf(info) {
+  if (!info) return 'other';
+  if (info.kind === 'row') return info.template ? `row|${info.template.key}` : `row|generic|${info.message}`;
+  if (info.template) return `${info.kind}#${OTHER_TEMPLATES.indexOf(info.template)}`;
+  return info.kind;
+}
+
+// Test and report helper: the category a raw line is assigned to (notes are not categories and return null).
+export function categoryForText(text) {
+  const info = classify(text);
+  if (info && (info.kind === 'note-identical' || info.kind === 'note-reused')) return null;
+  return categoryOf(info);
+}
+
+// Fallback when the self-check fails: every line stays in one catch-all group with its raw text in "Show details".
 function fallback(list) {
-  const actions = list.map((item, index) => ({
-    key: `other#${index}`, kind: 'other', file: null, pages: [], text: otherText(item),
-    count: 1, items: [item], verbatim: true,
-  }));
+  const actions = list.length
+    ? [{ key: `category:${OTHER_CATEGORY}`, category: OTHER_CATEGORY, kind: 'category', file: null, files: [], pages: [], fileLabel: null,
+      count: list.length, items: list.slice(), text: CATEGORY_TEXT[OTHER_CATEGORY], instructions: [], verbatim: false }]
+    : [];
   return { actions, notes: [], total: list.length };
 }
 
-// Category grouping: one action per issue kind across all files. Each action's "Show details" keeps every affected line.
+// One kind's lines as a group object, so that its own action text (the single-kind wording) can be produced for a mixed category.
+function kindGroup(bucket) {
+  const info = bucket.info;
+  const files = [...new Set(bucket.files)];
+  const pages = [...new Set(bucket.pages)].sort((a, b) => a - b);
+  return {
+    kind: info.kind, templateKey: info.template?.key ?? null, template: info.template ?? null, args: info.args ?? null, message: info.message ?? null,
+    items: bucket.items, count: bucket.items.length, files, pages, file: files.length === 1 ? files[0] : null,
+    fileLabel: files.length <= 1 ? (files[0] === undefined ? null : displayName(files[0])) : `${files.length} files`,
+  };
+}
+
+// Category grouping (v27): one action per category across all files and all issue kinds. Each action's "Show details" keeps every
+// affected line verbatim. A category whose lines share one kind keeps that kind's action text. A mixed category keeps its headline and
+// adds "What to do:" with each distinct kind's own action text (`instructions`), so every bullet says what to do.
 export function groupIssues(issues) {
   const list = Array.isArray(issues) ? issues : typeof issues === 'string' ? [issues] : [];
   const groups = new Map();
   const notes = new Map();
   const order = [];
-  list.forEach((item, index) => {
+  list.forEach(item => {
     const text = typeof item === 'string' ? item : null;
     const info = text === null ? null : classify(text);
     if (info && (info.kind === 'note-identical' || info.kind === 'note-reused')) {
@@ -669,30 +923,67 @@ export function groupIssues(issues) {
       if (info.names) note.names.push(info.names);
       return;
     }
-    const key = info ? info.key : `other#${index}`;
-    if (!groups.has(key)) {
-      const kind = info ? info.kind : 'other';
-      groups.set(key, {
-        key, kind, files: [], pages: [], templateKey: info?.template?.key ?? null, message: info?.message ?? null,
-        template: info?.template ?? null, args: info?.args ?? null, verbatim: !info, items: [],
-      });
-      order.push(key);
+    const category = categoryOf(info);
+    if (!groups.has(category)) {
+      groups.set(category, { key: `category:${category}`, category, kinds: new Set(), byKind: new Map(), firstInfo: null, files: [], pages: [], items: [] });
+      order.push(category);
     }
-    const group = groups.get(key);
+    const group = groups.get(category);
     group.items.push(item);
+    const kid = kindIdOf(info);
+    group.kinds.add(kid);
+    if (!group.byKind.has(kid)) group.byKind.set(kid, { info, items: [], files: [], pages: [] });
+    const bucket = group.byKind.get(kid);
+    bucket.items.push(item);
+    if (info?.file) bucket.files.push(info.file);
+    if (info?.page) bucket.pages.push(info.page);
+    if (info && !group.firstInfo) group.firstInfo = info;
     if (info?.file) group.files.push(info.file);
     if (info?.page) group.pages.push(info.page);
   });
-  const actions = order.map(key => {
-    const group = groups.get(key);
+  const actions = order.map(category => {
+    const group = groups.get(category);
     const files = [...new Set(group.files)];
     group.files = files;
     group.fileLabel = files.length <= 1 ? (files[0] === undefined ? null : displayName(files[0])) : `${files.length} files`;
     group.pages = [...new Set(group.pages)].sort((a, b) => a - b);
     group.file = files.length === 1 ? files[0] : null;
     group.count = group.items.length;
-    // Unmapped strings stay one action each with their original text; they have no category to merge under.
-    group.text = group.verbatim ? otherText(group.items[0]) : actionText(group);
+    group.verbatim = false;
+    const info = group.firstInfo;
+    if (info && group.kinds.size === 1) {
+      // One kind: keep that kind's own action text (per-file wording, row template text, or the template's custom text).
+      group.kind = info.kind;
+      group.templateKey = info.template?.key ?? null;
+      group.template = info.template ?? null;
+      group.args = info.args ?? null;
+      group.message = info.message ?? null;
+      group.text = actionText(group);
+      group.instructions = [group.text];
+    } else {
+      // Mixed (or unclassified) lines: the headline stays, then each distinct kind's own instruction, from the kinds actually present.
+      // Unclassified lines have no instruction of their own; the headline tells the user to open Show details for them.
+      group.kind = 'category';
+      const shorts = [...new Set([...group.byKind.values()].filter(bucket => bucket.info).map(bucket => SHORT_ACTION[shortActionKey(bucket.info)] ?? SHORT_ACTION['row:generic']))];
+      group.instructions = [];
+      let text = CATEGORY_TEXT[category];
+      if (shorts.length) {
+        const head = `${CATEGORY_HEADLINE[category] ?? CATEGORY_TEXT[category]} What to do:`;
+        text = head;
+        const TAIL = ' Other actions are in Show details.';
+        const full = head + shorts.map(phrase => ' ' + phrase).join('');
+        if (full.length <= MIXED_TEXT_LIMIT) {
+          text = full; group.instructions.push(...shorts);
+        } else {
+          for (const phrase of shorts) {
+            if (text.length + 1 + phrase.length + TAIL.length > MIXED_TEXT_LIMIT) break;
+            text += ' ' + phrase; group.instructions.push(phrase);
+          }
+          text += TAIL;
+        }
+      }
+      group.text = text;
+    }
     return group;
   });
   const noteGroups = [...notes.values()].map(group => ({ ...group, count: group.items.length, text: noteText(group) }));

@@ -15,3 +15,14 @@ body>p:last-child{margin-bottom:calc(max(140px, var(--transport-h) + 28px) + env
 .raga-status{margin-top:18px;border:1px solid var(--line);background:var(--paper);border-radius:13px;padding:14px 16px;font-size:.92rem}
 .raga-status p{margin:6px 0}
 .raga-status .button{margin-top:8px}
+
+/* v27 Reference style: inline availability text inside the Pitch movement card (not a toast). */
+.movement-status{margin:8px 0 0;font-size:.85rem;color:#775735}
+.movement-status:empty{display:none}
+/* Notices never take taps from the controls they sit over. */
+.toast{pointer-events:none}
+/* v27: a toast shows at most two lines (line clamp; padding included in the 3em + 30px cap). [hidden] still hides it. */
+.toast{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-height:calc(3em + 30px)}
+/* v27 toast placement (2026-12-19): while a toast is visible, app.js sets --toast-clear to the space the dock occupies, so a page scrolled to its end keeps content above it. Later rules win over the earlier .shell padding. */
+.shell{padding-bottom:calc(max(110px, var(--transport-h) + 28px, var(--toast-clear, 0px)) + env(safe-area-inset-bottom))}
+@media(max-width:500px){.shell{padding-bottom:calc(max(115px, var(--transport-h) + 28px, var(--toast-clear, 0px)) + env(safe-area-inset-bottom))}}

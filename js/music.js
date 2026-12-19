@@ -199,7 +199,8 @@ export function generatedStudyIssue(phrase, profile, repeatCount = 1) {
 }
 export function notationTokens(text) {
   return String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean).flatMap(token => {
-    const normalized = token.replaceAll('₁', '1').replaceAll('₂', '2').replaceAll('₃', '3').replaceAll('’', "'");
+    // A lone en/em dash in a notation row is the same sustain token as '-' (rows only; header separators are parsed elsewhere).
+    const normalized = token.replace(/^[–—]$/, '-').replaceAll('₁', '1').replaceAll('₂', '2').replaceAll('₃', '3').replaceAll('’', "'");
     if (/^(?:[SRGMPDNsrgmpdn][123]?['′.]*|[;,_-])+$/.test(normalized)) return normalized.match(/[SRGMPDNsrgmpdn][123]?['′.]*|[;,_-]/g);
     return [normalized];
   });
@@ -260,10 +261,12 @@ export function parseNotation(text, profile = null, { sourceConvention = true } 
     if (suffix.includes('.') && /['′]/.test(suffix)) { problem('Upper and lower register marks cannot be mixed.'); continue; }
     let name = suffix ? m[1].slice(0, -suffix.length) : m[1];
     const octave = suffix.includes('.') ? -suffix.length : suffix.length;
+    const dashSustain = name === '-';
     if (sourceConvention && [';', ',', '-'].includes(name)) name = '_';
     if (name === '_') {
       if (octave) { problem('Rests have no register.'); continue; }
-      events.push({ id: uuid(), kind: 'rest', beats }); previous = null; continue;
+      // A hyphen in the song convention stays a silent rest (playback unchanged); the sustain flag only lets movement proposals bridge it.
+      events.push({ id: uuid(), kind: 'rest', beats, ...(dashSustain && sourceConvention ? { sustain: true } : {}) }); previous = null; continue;
     }
     if (name === '-') {
       if (!previous || octave) { problem('A hold needs a preceding pitch.'); continue; }
@@ -581,6 +584,78 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
   issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');
   return { profile, phrases, issues: boundedIssues(issues), settings, sourceText };
 }
+// Sustain rests are the '-' tokens of the song convention (flagged by parseNotation). Real rests, holds and other events are not sustains.
+const isSustainRest = event => event?.kind === 'rest' && event.sustain === true;
+/**
+ * Restores the sustain flag on saved rest events that were written before the flag existed (pre-v27 storage and native backups keep
+ * only kind, beats and pitch fields). The phrase's own notation text names each token, so a fresh parse of that text is compared with the
+ * saved events: the flag is copied only when the lengths match and every event matches the re-parse on kind, beats, name, register, cents and expressions, the text parses cleanly, and no saved event carries native-only or contour data.
+ * Any mismatch, missing notation or missing profile returns the saved events unchanged (no flag is invented). Playback is not changed here.
+ */
+// Pitch and timing fields that parseNotation produces: pitch {name, octave, cents, beats, expressions}; hold {name, octave, cents, beats}; rest {beats, sustain}.
+// Phrase/event boundary flags are structure, not notation output: restoration does not change them and transitions still stop at them by index, so they are not compared.
+// Saved fields notation cannot reproduce (nativeExpressions, contour) make an event unverifiable, so it blocks the restore.
+const sameNumber = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-9;
+function savedEventMatchesNotation(saved, fresh) {
+  if (!saved || !fresh || saved.kind !== fresh.kind || !sameNumber(saved.beats, fresh.beats)) return false;
+  if (fresh.kind !== 'rest' && (saved.name !== fresh.name || saved.octave !== fresh.octave || !sameNumber(saved.cents, fresh.cents))) return false;
+  if (JSON.stringify(saved.expressions ?? []) !== JSON.stringify(fresh.expressions ?? [])) return false;
+  return !(saved.nativeExpressions?.length || saved.contour?.length);
+}
+export function restoreSustainFlags(events, originalNotation, profile) {
+  if (!Array.isArray(events) || typeof originalNotation !== 'string' || !profile || !events.some(e => e?.kind === 'rest' && e.sustain !== true)) return events;
+  const parsed = parseNotation(originalNotation, profile);
+  if (parsed.issues.length || parsed.events.length !== events.length) return events;
+  const aligned = events.every((e, i) => savedEventMatchesNotation(e, parsed.events[i]));
+  if (!aligned) return events;
+  return events.map((e, i) => (e.kind === 'rest' && e.sustain !== true && parsed.events[i].sustain === true ? { ...e, sustain: true } : e));
+}
+// Index of the nearest event before `index` that is not a sustain rest; -1 when none.
+function soundedPredecessorIndex(events, index) {
+  let j = index - 1;
+  while (j >= 0 && isSustainRest(events[j])) j--;
+  return j;
+}
+// True when any boundary index lies in [from, to] (inclusive).
+function boundaryWithin(boundaries, from, to) {
+  for (let k = from; k <= to; k++) if (boundaries.has(k)) return true;
+  return false;
+}
+// Indices of `length` consecutive sounded events starting at `start`, skipping sustain runs; null when a boundary or the end of the phrase intervenes.
+function soundedChainIndices(events, boundaries, start, length) {
+  const chain = [start];
+  for (let n = 1; n < length; n++) {
+    const from = chain.at(-1);
+    let next = from + 1;
+    while (next < events.length && isSustainRest(events[next])) next++;
+    if (next >= events.length || boundaryWithin(boundaries, from, next - 1)) return null;
+    chain.push(next);
+  }
+  return chain;
+}
+function contextualRulesFor(profile) {
+  const name = key(profile.name);
+  if (['dheerasankarabharanam', 'shankarabharanam', 'sankarabharanam', 'sankarabharana'].includes(name)) return [{ id: 's-r-g-m-nokku-proposal', context: ['S', 'R2', 'G3', 'M1'], cents: [0, 200, 400, 500], target: 1, min: 0.12, points: [[0, 0], [0.25, 70], [0.6, 0], [1, 0]] }];
+  if (['hanumatodi', 'todi', 'thodi'].includes(name)) return [{ id: 'g-m-d-upper-anchor-example', context: ['G2', 'M1', 'D1'], cents: [300, 500, 800], target: 0, min: 0.25, forbidden: ['R1', 'R2'], points: [[0, 200], [0.25, 0], [0.55, 200], [0.8, 0], [1, 0]] }];
+  if (name === 'bhairavi') return [{ id: 'g-g-r-s-odukkal-proposal', context: ['G2', 'G2', 'R2', 'S'], cents: [300, 300, 200, 0], target: 2, min: 0.12, points: [[0, 0], [0.3, 60], [0.65, 0], [1, 0]] }];
+  return [];
+}
+/**
+ * Pitch movement availability for one phrase (pure: same inputs give the same output; inputs are not mutated; no UI, toast or storage).
+ * Contract: describeMovementAvailability(phrase, profile, mode = 'connectedPath', inputSettings = {}) -> { available: boolean, reason: string }.
+ * It runs proposeContours on the same inputs, so availability cannot drift from the applied draft; invalid mode, tempo or profile throw as proposeContours does.
+ * 'plain' is always available (no movement) with reason ''. Unavailable reasons: no profile, free-time alapana, 'connectedPath' with no eligible
+ * consecutive-swara transition, 'contextual' with no app-designed study for the raga, or a study with no matching phrase context.
+ */
+export function describeMovementAvailability(phrase, profile, mode = 'connectedPath', inputSettings = {}) {
+  const outcome = proposeContours(phrase, profile, mode, inputSettings);
+  if (outcome.appliedRuleIDs.length || !mode || mode === 'plain') return { available: true, reason: '' };
+  if (!profile) return { available: false, reason: 'Resolve the raga paths before proposing movement.' };
+  if (phrase.freeTime) return { available: false, reason: 'Source alapana is free-time: exact contour timing needs a separate explicit timing draft.' };
+  if (mode === 'connectedPath') return { available: false, reason: 'No eligible consecutive-swara transitions in this phrase.' };
+  if (contextualRulesFor(profile).length) return { available: false, reason: 'No eligible contextual phrase match in this phrase; notes remain plain.' };
+  return { available: false, reason: 'No app-designed contextual study for this raga; no universal oscillation is invented.' };
+}
 export function proposeContours(phrase, profile, mode = 'connectedPath', inputSettings = {}) {
   const result = clone(phrase), appliedRuleIDs = [], issues = [], settings = normalizedSettings(inputSettings);
   const playbackBPM = inputSettings.bpm ?? phrase.bpm ?? settings.bpm;
@@ -591,11 +666,16 @@ export function proposeContours(phrase, profile, mode = 'connectedPath', inputSe
   if (phrase.freeTime) return { phrase: result, appliedRuleIDs, issues: ['Source alapana is free-time: exact contour timing needs a separate explicit timing draft.'] };
   if (mode === 'plain' || !mode) return { phrase: result, appliedRuleIDs, issues };
   const boundaries = new Set([...(phrase.boundaryIndices ?? []), ...phrase.events.flatMap((e, i) => e.boundary ? [i] : [])]);
+  // Scan events: saved rests from the song '-' convention get their sustain flag back (see restoreSustainFlags). Destinations are still written to result.events.
+  const scan = restoreSustainFlags(phrase.events, phrase.originalNotation, profile);
   if (mode === 'connectedPath') {
     const pairs = new Set([profile.ascending, profile.descending].flatMap(path => path.slice(1).map((n, i) => `${path[i].name}:${n.name}:${path[i].octave - n.octave}`)));
     for (let i = 1; i < result.events.length; i++) {
-      const a = phrase.events[i - 1], b = phrase.events[i], destination = result.events[i];
-      if (a.kind !== 'pitch' || b.kind !== 'pitch' || a.expressions?.length || b.expressions?.length || a.nativeExpressions?.length || b.nativeExpressions?.length || b.contour?.length || a.contour?.length || boundaries.has(i - 1)) continue;
+      const b = scan[i], destination = result.events[i];
+      if (b.kind !== 'pitch') continue;
+      // The sounded predecessor is the nearest event before b that is not a sustain run; a real rest, hold or boundary in between still blocks.
+      const j = soundedPredecessorIndex(scan, i), a = scan[j];
+      if (j < 0 || a.kind !== 'pitch' || a.expressions?.length || b.expressions?.length || a.nativeExpressions?.length || b.nativeExpressions?.length || b.contour?.length || a.contour?.length || boundaryWithin(boundaries, j, i - 1)) continue;
       const delta = position(a) - position(b);
       if (!delta || Math.abs(delta) > 1200 || !pairs.has(`${a.name}:${b.name}:${a.octave - b.octave}`)) continue;
       destination.contour = [{ position: 0, cents: delta }, { position: 0.35, cents: 0 }, { position: 1, cents: 0 }];
@@ -603,16 +683,15 @@ export function proposeContours(phrase, profile, mode = 'connectedPath', inputSe
       appliedRuleIDs.push(`connected-path-${a.name}-${b.name}`);
     }
   } else if (mode === 'contextual') {
-    let rules = [];
-    const name = key(profile.name);
-    if (['dheerasankarabharanam', 'shankarabharanam', 'sankarabharanam', 'sankarabharana'].includes(name)) rules = [{ id: 's-r-g-m-nokku-proposal', context: ['S', 'R2', 'G3', 'M1'], cents: [0, 200, 400, 500], target: 1, min: 0.12, points: [[0, 0], [0.25, 70], [0.6, 0], [1, 0]] }];
-    if (['hanumatodi', 'todi', 'thodi'].includes(name)) rules = [{ id: 'g-m-d-upper-anchor-example', context: ['G2', 'M1', 'D1'], cents: [300, 500, 800], target: 0, min: 0.25, forbidden: ['R1', 'R2'], points: [[0, 200], [0.25, 0], [0.55, 200], [0.8, 0], [1, 0]] }];
-    if (name === 'bhairavi') rules = [{ id: 'g-g-r-s-odukkal-proposal', context: ['G2', 'G2', 'R2', 'S'], cents: [300, 300, 200, 0], target: 2, min: 0.12, points: [[0, 0], [0.3, 60], [0.65, 0], [1, 0]] }];
-    for (const rule of rules) for (let start = 0; start <= phrase.events.length - rule.context.length; start++) {
-      const target = result.events[start + rule.target], previous = result.events[start - 1];
-      if (rule.forbidden?.includes(previous?.name) && !boundaries.has(start - 1)) continue;
-      const segment = result.events.slice(start, start + rule.context.length);
-      if (segment.some((e, j) => e.kind !== 'pitch' || e.name !== rule.context[j] || e.cents !== rule.cents[j] || e.octave !== target.octave || e.expressions?.length || e.nativeExpressions?.length || e.contour?.length || (j < segment.length - 1 && boundaries.has(start + j)))) continue;
+    const rules = contextualRulesFor(profile);
+    for (const rule of rules) for (let start = 0; start < scan.length; start++) {
+      // Context notes are consecutive sounded swaras; sustain runs may sit between them, and the forbidden predecessor is the nearest sounded note before start.
+      const chain = soundedChainIndices(scan, boundaries, start, rule.context.length);
+      if (!chain) continue;
+      const target = result.events[chain[rule.target]], predecessor = soundedPredecessorIndex(scan, start), previous = result.events[predecessor];
+      if (rule.forbidden?.includes(previous?.name) && !boundaryWithin(boundaries, predecessor, start - 1)) continue;
+      const segment = chain.map(index => result.events[index]);
+      if (segment.some((e, j) => e.kind !== 'pitch' || e.name !== rule.context[j] || e.cents !== rule.cents[j] || e.octave !== target.octave || e.expressions?.length || e.nativeExpressions?.length || e.contour?.length)) continue;
       if (target.beats * 60 / playbackBPM / settings.speed < rule.min) continue;
       target.contour = rule.points.map(([position, cents]) => ({ position, cents }));
       target.contourSource = `App-designed contextual study ${rule.id}: this selected pattern, cents and timing are prototype choices, not verified source/guru transcription.`;

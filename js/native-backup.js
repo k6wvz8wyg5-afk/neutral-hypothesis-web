@@ -4,6 +4,7 @@
  */
 import { STORAGE_LIMITS, canonicalJSON, validateImportPlanShape } from './storage.js';
 import { convertLPCMCAF, CAFConversionError } from './caf.js';
+import { restoreSustainFlags } from './music.js';
 
 const MAX_ARCHIVE = Math.min(64 * 1024 * 1024, STORAGE_LIMITS.backupBytes);
 const MAX_HEADER = 32 * 1024 * 1024;
@@ -104,7 +105,7 @@ function mapSettings(settings, issues, location) {
   if(range && (range[0]<1||range[1]>8000||range[0]>=range[1])){issues.push(`${location}: native singing range is retained in original metadata; web range checks are disabled for unsupported bounds.`);range=null;}
   return {tonicHz: settings.tonicHz, bpm: settings.bpm, speed, count, countInBeats: settings.countInBeats ?? 0, repetitions: settings.repetitions ?? 1, pauseBeats: settings.pauseBeats ?? 0, guideOctaveShift: settings.guideOctaveShift ?? 0, range, gamakaMode: settings.gamakaExperiment ?? 'plain', timingConfirmed: false};
 }
-function mapPhrase(phrase, variantID, issues, location) {
+export function mapPhrase(phrase, variantID, issues, location) {
   requireThat(ownObject(phrase) && typeof phrase.id === 'string' && UUID.test(phrase.id) && Array.isArray(phrase.events) && phrase.events.length <= 4096, 'invalid native phrase.');
   boundedText(phrase.title, 1024, 'phrase title');
   boundedText(phrase.originalNotation, 2000000, 'phrase original notation');
@@ -144,7 +145,7 @@ function mapPhrase(phrase, variantID, issues, location) {
     issues.push(`${location}: no saved four-activity label; mapped provisionally to ${activity}.`);
   }
   const profile = mapProfile(phrase.practiceProfile, issues, location);
-  const mapped = {id: phrase.id.toLowerCase(), nativeVariantID: variantID.toLowerCase(), title: phrase.title, activity, nativeWorkspace: phrase.manodharmaWorkspace ?? null, events, source: sourceDescription(phrase.practiceSource ?? phrase.foundationSource), originalNotation: phrase.originalNotation, generated: Boolean(phrase.varisaiChoice || phrase.practiceSource?.teacher === 'App-generated exercise; not guru-authored' || (phrase.foundationSource?.source ?? '').startsWith('App-generated ')), varisaiChoice: phrase.varisaiChoice ?? null, freeTime: phrase.freeTime === true, boundaryIndices, profile};
+  const mapped = {id: phrase.id.toLowerCase(), nativeVariantID: variantID.toLowerCase(), title: phrase.title, activity, nativeWorkspace: phrase.manodharmaWorkspace ?? null, events: restoreSustainFlags(events, phrase.originalNotation, profile), source: sourceDescription(phrase.practiceSource ?? phrase.foundationSource), originalNotation: phrase.originalNotation, generated: Boolean(phrase.varisaiChoice || phrase.practiceSource?.teacher === 'App-generated exercise; not guru-authored' || (phrase.foundationSource?.source ?? '').startsWith('App-generated ')), varisaiChoice: phrase.varisaiChoice ?? null, freeTime: phrase.freeTime === true, boundaryIndices, profile};
   if (phrase.practiceBPM !== undefined) { requireThat(finite(phrase.practiceBPM) && phrase.practiceBPM >= 20 && phrase.practiceBPM <= 400, 'invalid source phrase tempo.'); mapped.bpm = phrase.practiceBPM; }
   if (phrase.eduppu) { mapped.eduppu = rational(phrase.eduppu, 'eduppu', true); if (mapped.eduppu !== 0) issues.push(`${location}: native eduppu is retained; check pickup/count-in before using the web guide.`); }
   if(phrase.practiceTala)issues.push(`${location}: native phrase-specific tala is retained in original metadata; web cycle display uses the lesson setting. Confirm pulses before listening.`);
