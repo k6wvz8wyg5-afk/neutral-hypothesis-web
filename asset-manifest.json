@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "c1b0b6b78808fa5f",
-  "totalBytes": 32062008,
+  "version": "60960eaa9233e528",
+  "totalBytes": 32105313,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -85,8 +85,8 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 141605,
-      "sha256": "146777e1cedbc498884e0d863dab6eab6630db04e9f9b46cf3ceb63f61ada2a6"
+      "bytes": 141629,
+      "sha256": "c276ed36f62587b040f10e4dec63e898678bd9d5baba7b0085c19dc89a3b03e8"
     },
     {
       "url": "js/audio.js",
@@ -115,13 +115,13 @@
     },
     {
       "url": "js/import.js",
-      "bytes": 35742,
-      "sha256": "156afdd0d09e48fd50134c9e8b440064c15ef0316ec9cd6b08f6bb5c027bae05"
+      "bytes": 42982,
+      "sha256": "d68f4421cf74fe442ce4b7bd4d2a02ecde4175221c77ada08f3cb62e19ea7068"
     },
     {
       "url": "js/issue-groups.js",
-      "bytes": 11624,
-      "sha256": "ddfe2abd8fa3e236ec0e16907969e2b98dc593036347ef4f72c821d3aa844434"
+      "bytes": 47665,
+      "sha256": "afd1523734509522b489539943901040524159b7ada028f1a273e71a5aa58823"
     },
     {
       "url": "js/music.js",

@@ -207,6 +207,22 @@ async function pageImage(page) {
 }
 
 const MAX_PAGE_LANES = 4;
+// Files are prepared ahead of the commit loop in up to this many lanes: iPhone/iPad and Safari-family browsers use 2, others 3.
+// The OCR pool in ocr.js still caps OCR workers; page reads are also gated to the pool size.
+export function preparationFileLanes(environment = globalThis.navigator) {
+  const agent = String(environment?.userAgent ?? '');
+  const constrained = /iPhone|iPad|iPod/.test(agent) || (/Safari\//.test(agent) && !/Chrome|Chromium|Android|Edg\//.test(agent));
+  return constrained ? 2 : 3;
+}
+// A counting gate for page reads. Its size follows the OCR pool, so page renders in flight never exceed the pool.
+function slotGate(size) {
+  let free = size;
+  const waiting = [];
+  return {
+    take() { if (free > 0) { free--; return Promise.resolve(); } return new Promise(resume => waiting.push(resume)); },
+    give() { const next = waiting.shift(); if (next) next(); else free++; },
+  };
+}
 // Progress is a page counter for the UI; it is dispatched on the document (module scope, so the global document is used).
 function reportPageProgress(done, total, sourceName) {
   // Progress is best-effort: a reporting failure must never fail the extraction it describes.
@@ -214,7 +230,26 @@ function reportPageProgress(done, total, sourceName) {
     if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') document.dispatchEvent(new CustomEvent('extractionprogress', { detail: { done, total, sourceName } }));
   } catch { /* ignore */ }
 }
-export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency } = {}) {
+// Label, checksum and blob facts for one input. Computed identically for prefetch and for the ordered commit loop.
+function inputMeta(input, labelDigests) {
+  const name = input?.name ?? input?.originalName ?? 'Untitled source';
+  const blob = input instanceof Blob ? input : input?.blob;
+  const digest = input?.sha256 ?? null;
+  const validDigest = typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest);
+  const originalNames = Array.isArray(input?.originalNames) ? [...input.originalNames] : [name];
+  const validLabel = typeof name === 'string' && name.length > 0 && name.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(name) &&
+    (input?.originalNames === undefined || Array.isArray(input.originalNames)) && originalNames.length <= 100 &&
+    originalNames.every(n => typeof n === 'string' && n.length > 0 && n.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(n));
+  const shortLabelCollision = validLabel && validDigest && labelDigests.get(name + '\0' + digest.slice(0, 12))?.size > 1;
+  const sourceName = !validLabel ? 'Unsupported source label' : validDigest ? name + ' · revision ' + (shortLabelCollision ? digest : digest.slice(0, 12)) : name;
+  const type = blob?.type || input?.type || '';
+  return { name, blob, digest, validDigest, originalNames, validLabel, sourceName, type };
+}
+// Two phases. (1) Preparation: up to `fileLanes` files are opened, read and OCR'd ahead of the commit loop, inside byte and
+// page reservations that never exceed the batch limits. (2) Commit: the loop visits files strictly in input order and makes
+// every decision that depends on earlier files (page and byte budgets, character budget, raw-reading budget, notices, status).
+// The commit loop re-checks every limit, so a prepared file that the commit rejects is discarded without output.
+export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, fileLanes, metrics } = {}) {
   if (!Array.isArray(inputs) || inputs.length > EXTRACTION_LIMITS.files) throw new Error('Choose at most 20 source files for extraction. Originals remain preserved.');
   const pages = [], studyContexts = [], issues = [], files = [], readings = [];
   const labelDigests = new Map();
@@ -226,21 +261,135 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency }
       labelDigests.get(key).add(digest);
     }
   }
+  const count = key => { if (metrics && typeof metrics === 'object') metrics[key] = (metrics[key] ?? 0) + 1; };
+  const metas = inputs.map(input => inputMeta(input, labelDigests));
   let totalBytes = 0, totalCharacters = 0, rawReadingCharacters = 0, processedPages = 0;
-  for (const input of inputs) {
+  let reservedBytes = 0, reservedPages = 0, inFlight = 0, nextToPlan = 0;
+  const pageGate = slotGate(Math.max(1, concurrency ?? (typeof ocr === 'function' ? ocrPoolSize() : 2)));
+  const laneCount = Math.max(1, Math.min(fileLanes ?? preparationFileLanes(), inputs.length));
+  const entries = new Array(inputs.length).fill(null);
+
+  // Bytes are reserved for prefetched files only; a later commit re-checks the batch limit against committed bytes.
+  function planFile(index) {
+    const meta = metas[index];
+    if (!meta.validLabel || (meta.digest !== null && !meta.validDigest) || !(meta.blob instanceof Blob)) return null;
+    const kind = kindFor(meta.name, meta.type);
+    if (kind === 'unsupportedText' || kind === 'attachment') return null;
+    const size = meta.blob.size;
+    if (!size || size > EXTRACTION_LIMITS.fileBytes || size > EXTRACTION_LIMITS.batchBytes - totalBytes - reservedBytes) return null;
+    if ((kind === 'pdf' || kind === 'image') && EXTRACTION_LIMITS.pages - processedPages - reservedPages <= 0) return null;
+    return { index, kind, size };
+  }
+  function startEntry(plan, prefetched) {
+    const meta = metas[plan.index];
+    const entry = { index: plan.index, kind: plan.kind, size: plan.size, sourceName: meta.sourceName, prefetched, bytesReserved: prefetched,
+      reserved: 0, error: null, text: null, document: null, loading: null, abort: null, pending: null, state: null, count: 0, released: false };
+    if (prefetched) { reservedBytes += plan.size; inFlight++; count('filesPrepared'); if (metrics) metrics.maxFilesInFlight = Math.max(metrics.maxFilesInFlight ?? 0, inFlight); }
+    if (prefetched) entries[plan.index] = entry;
+    entry.ready = prepareEntry(entry);
+    return entry;
+  }
+  function pump() {
+    while (nextToPlan < inputs.length && inFlight < laneCount) {
+      const index = nextToPlan++;
+      const plan = planFile(index);
+      if (plan) startEntry(plan, true);
+    }
+  }
+  async function prepareEntry(entry) {
+    const blob = metas[entry.index].blob;
+    try {
+      if (entry.kind === 'text') entry.text = blob.arrayBuffer();
+      else if (entry.kind === 'image') {
+        if (typeof ocr === 'function') {
+          entry.reserved = 1; reservedPages += 1; count('imagesRead');
+          entry.text = ocr(blob, { sourceName: entry.sourceName, pageNumber: 1, signal });
+        }
+      } else await openPdf(entry, blob);
+    } catch (error) { entry.error = error; }
+    if (entry.text) entry.text.catch(() => {});
+    return entry;
+  }
+  async function openPdf(entry, blob) {
+    const lib = await localPDFJS(pdfjs), data = new Uint8Array(await blob.arrayBuffer());
+    const loading = lib.getDocument({ data, isEvalSupported: false, useSystemFonts: true, stopAtErrors: false,
+      standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
+      cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href, cMapPacked: true });
+    entry.loading = loading;
+    entry.abort = () => { void loading.destroy(); };
+    signal?.addEventListener('abort', entry.abort, { once: true });
+    const pdfDocument = await loading.promise;
+    entry.document = pdfDocument;
+    if (!Number.isInteger(pdfDocument.numPages) || pdfDocument.numPages <= 0) throw new Error('No PDF pages were found.');
+    // Reserve at most the pages still unclaimed by committed or other prepared files; the commit loop decides what is admitted.
+    const want = Math.max(0, Math.min(pdfDocument.numPages, EXTRACTION_LIMITS.pages - processedPages - reservedPages));
+    entry.reserved = want; reservedPages += want;
+    if (want > 0) startPageLanes(entry, pdfDocument, want);
+  }
+  async function readPdfPage(entry, pdfDocument, index) {
+    if (signal?.aborted || entry.released) return { cancelled: true };
+    await pageGate.take();
+    try {
+      if (signal?.aborted || entry.released) return { cancelled: true };
+      count('pdfPagesRead');
+      let page = null, nativeText = '', pageError = null, recognized, ocrError = null;
+      try { page = await pdfDocument.getPage(index); nativeText = pdfItemsText((await page.getTextContent()).items); }
+      catch (error) { pageError = error; }
+      if (!pageError && typeof ocr === 'function') {
+        try { recognized = await ocr(await pageImage(page), { sourceName: entry.sourceName, pageNumber: index, signal }); }
+        catch (error) { ocrError = error; }
+      }
+      return { page, nativeText, pageError, recognized, ocrError };
+    } finally { pageGate.give(); }
+  }
+  // Page lanes for one file. A lane may read at most `lookahead` pages beyond the last committed page; the commit loop opens the gate.
+  function startPageLanes(entry, pdfDocument, pageCount) {
+    const pending = Array.from({ length: pageCount + 1 }, () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; });
+    const state = { committed: 0, gates: [], nextToRead: 1 };
+    const width = Math.min(MAX_PAGE_LANES, pageCount), lookahead = 2 * width;
+    const lane = async () => {
+      while (state.nextToRead <= pageCount) {
+        const index = state.nextToRead++;
+        while (index > state.committed + lookahead && !signal?.aborted && !entry.released) await new Promise(open => state.gates.push(open));
+        pending[index].resolve(await readPdfPage(entry, pdfDocument, index).catch(error => ({ pageError: error, nativeText: '' })));
+      }
+    };
+    entry.pending = pending; entry.state = state; entry.count = pageCount;
+    // Joined by releaseEntry: no page read or OCR call for this file may outlive extractSources.
+    entry.lanes = Promise.all(Array.from({ length: width }, lane)).catch(() => {});
+  }
+  function startCommitEntry(index, kind, size) { return startEntry({ index, kind, size }, false); }
+  async function takeEntry(index) {
+    const entry = entries[index];
+    entries[index] = null;
+    if (entry) await entry.ready;
+    return entry;
+  }
+  async function releaseEntry(entry) {
+    if (!entry || entry.released) return;
+    await entry.ready;
+    entry.released = true;
+    if (entry.bytesReserved) reservedBytes -= entry.size;
+    if (entry.prefetched) inFlight--;
+    reservedPages -= entry.reserved;
+    if (entry.state) { entry.state.committed = Infinity; for (const open of entry.state.gates.splice(0)) open(); }
+    // Join this file's work before the commit loop moves on: page lanes (which stop at the released flag) and an unused image OCR promise.
+    await entry.lanes;
+    if (entry.text) await Promise.resolve(entry.text).catch(() => {});
+    if (entry.abort) signal?.removeEventListener('abort', entry.abort);
+    try { if (entry.document) await entry.document.destroy(); else if (entry.loading) await entry.loading.destroy(); } catch { /* ignore */ }
+    entry.pending = null; entry.document = null; entry.loading = null; entry.text = null; entry.state = null;
+  }
+
+  pump();
+  try {
+  for (let index = 0; index < inputs.length; index++) {
     throwIfAborted(signal);
-    const blob = input instanceof Blob ? input : input?.blob;
-    const name = input?.name ?? input?.originalName ?? 'Untitled source';
-    const digest = input?.sha256 ?? null;
-    const validDigest = typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest);
-    const originalNames = Array.isArray(input?.originalNames) ? [...input.originalNames] : [name];
-    const validLabel = typeof name === 'string' && name.length > 0 && name.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(name) &&
-      (input?.originalNames === undefined || Array.isArray(input.originalNames)) && originalNames.length <= 100 &&
-      originalNames.every(n => typeof n === 'string' && n.length > 0 && n.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(n));
-    const shortLabelCollision = validLabel && validDigest && labelDigests.get(name + '\0' + digest.slice(0, 12))?.size > 1;
-    const sourceName = !validLabel ? 'Unsupported source label' : validDigest ? name + ' · revision ' + (shortLabelCollision ? digest : digest.slice(0, 12)) : name;
-    const type = blob?.type || input?.type || '';
-    const file = { id: input?.id || null, originalName: name, sourceName, originalNames, aliasNames: originalNames.filter(n => n !== name), type, bytes: blob?.size || 0, sha256: digest, extractedPages: 0, method: null, studyActivityHints: studyActivityHints(name), status: 'retained', issues: [] };
+    const { blob, name, digest, validDigest, originalNames, validLabel, sourceName, type } = metas[index];
+    const taken = await takeEntry(index);
+    let entry = taken;
+    try {
+    const file = { id: inputs[index]?.id || null, originalName: name, sourceName, originalNames, aliasNames: originalNames.filter(n => n !== name), type, bytes: blob?.size || 0, sha256: digest, extractedPages: 0, method: null, studyActivityHints: studyActivityHints(name), status: 'retained', issues: [] };
     files.push(file);
     function notice(message) { const value = sourceName + ': ' + message; issues.push(value); file.issues.push(value); }
     function append(text, pageNumber, method) {
@@ -279,60 +428,34 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency }
     try {
       if (kind === 'text') {
         processedPages++;
-        append(decodeSourceText(await blob.arrayBuffer()), 1, 'plainText');
+        entry = entry ?? startCommitEntry(index, kind, blob.size);
+        await entry.ready; if (entry.error) throw entry.error;
+        append(decodeSourceText(await entry.text), 1, 'plainText');
       } else if (kind === 'image') {
         processedPages++;
         if (typeof ocr !== 'function') { notice('image OCR is not installed in this offline version. Original retained; paste/transliterate its notation as text.'); file.status = 'partial'; continue; }
-        const text = await ocr(blob, { sourceName, pageNumber: 1, signal });
+        entry = entry ?? startCommitEntry(index, kind, blob.size);
+        await entry.ready; if (entry.error) throw entry.error;
+        const text = await entry.text;
         throwIfAborted(signal);
         append(text, 1, 'ocr');
         notice('OCR is an unconfirmed draft; check swaras, octave marks and rhythm against the original image.');
       } else {
-        const lib = await localPDFJS(pdfjs), data = new Uint8Array(await blob.arrayBuffer());
-        const loading = lib.getDocument({ data, isEvalSupported: false, useSystemFonts: true, stopAtErrors: false,
-          standardFontDataUrl: new URL('../vendor/standard_fonts/', import.meta.url).href,
-          cMapUrl: new URL('../vendor/cmaps/', import.meta.url).href, cMapPacked: true });
-        const abort = () => { void loading.destroy(); };
-        signal?.addEventListener('abort', abort, { once: true });
-        let document;
+        entry = entry ?? startCommitEntry(index, kind, blob.size);
+        await entry.ready; if (entry.error) throw entry.error;
+        const pdfDocument = entry.document;
+        const pageTotal = Math.min(pdfDocument.numPages, available);
+        if (pageTotal < pdfDocument.numPages) { notice('only the first ' + pageTotal + ' of ' + pdfDocument.numPages + ' pages fit the 64-page batch limit. Remaining pages are retained in the original.'); file.status = 'partial'; }
+        processedPages += pageTotal;
+        let pageOneContextText = '';
+        const fetchPage = index => index <= entry.count ? entry.pending[index].promise : readPdfPage(entry, pdfDocument, index).catch(error => ({ pageError: error, nativeText: '' }));
         try {
-          document = await loading.promise;
-          if (!Number.isInteger(document.numPages) || document.numPages <= 0) throw new Error('No PDF pages were found.');
-          const count = Math.min(document.numPages, available);
-          if (count < document.numPages) { notice('only the first ' + count + ' of ' + document.numPages + ' pages fit the 64-page batch limit. Remaining pages are retained in the original.'); file.status = 'partial'; }
-          processedPages += count;
-          let pageOneContextText = '';
-          // Pages are read in bounded parallel lanes. Every decision that depends on earlier pages (page-1 study context,
-          // character and raw-reading budgets, notices, file status) is made in page order by the commit loop below.
-          const width = Math.max(1, Math.min(MAX_PAGE_LANES, concurrency ?? (typeof ocr === 'function' ? ocrPoolSize() : 2), count));
-          const pending = Array.from({ length: count + 1 }, () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; });
-          const readPage = async index => {
-            if (signal?.aborted) return { cancelled: true };
-            let page = null, nativeText = '', pageError = null, recognized, ocrError = null;
-            try { page = await document.getPage(index); nativeText = pdfItemsText((await page.getTextContent()).items); }
-            catch (error) { pageError = error; }
-            if (!pageError && typeof ocr === 'function') {
-              try { recognized = await ocr(await pageImage(page), { sourceName, pageNumber: index, signal }); }
-              catch (error) { ocrError = error; }
-            }
-            return { page, nativeText, pageError, recognized, ocrError };
-          };
-          let nextToRead = 1, committed = 0; const gates = [], lookahead = 2 * width;
-          const lane = async () => {
-            while (nextToRead <= count) {
-              const index = nextToRead++;
-              while (index > committed + lookahead && !signal?.aborted) await new Promise(open => gates.push(open));
-              pending[index].resolve(await readPage(index).catch(error => ({ pageError: error, nativeText: '' })));
-            }
-          };
-          const lanes = Array.from({ length: width }, lane);
-          void Promise.all(lanes).catch(() => {});
-          try {
-          for (let index = 1; index <= count; index++) {
+          for (let pageIndex = 1; pageIndex <= pageTotal; pageIndex++) {
             throwIfAborted(signal);
-            const ready = await pending[index].promise;
+            const ready = await fetchPage(pageIndex);
             throwIfAborted(signal);
             const { page, nativeText, pageError, recognized, ocrError } = ready;
+            const index = pageIndex;
             try {
               if (pageError) throw pageError;
               file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(name,nativeText)])];
@@ -340,7 +463,7 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency }
                 try {
                   if (ocrError) throw ocrError;
                   throwIfAborted(signal);
-                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,recognized,document.numPages);
+                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,recognized,pdfDocument.numPages);
                   file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(recognized)])];
                   if (typeof recognized !== 'string' || !recognized.trim()) {
                     const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
@@ -371,41 +494,45 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency }
                   }
                 } catch (error) {
                   throwIfAborted(signal);
-                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',document.numPages);
+                  const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',pdfDocument.numPages);
                   const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
                   if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
                   if (nativeText&&!contextUsed&&!contextCandidate) append(nativeText, index, 'nativeText');
                   notice(contextUsed?'page 1: rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
                 }
               } else if (nativeText) {
-                const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',document.numPages);
+                const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',pdfDocument.numPages);
                 if(contextCandidate){const contextResult=appendStudyContext(nativeText,'nativeText',nativeText,'');if(contextResult.stored&&index===1)pageOneContextText=contextResult.contextText;}
                 else append(nativeText,index,'nativeText');
               }
               else { notice('page ' + index + ' has no extractable text; scanned/vector notation needs local OCR or manual text entry. Original retained.'); file.status = 'partial'; }
-              page.cleanup?.();
+              page?.cleanup?.();
             } catch (error) {
               throwIfAborted(signal);
               notice('page ' + index + ' extraction failed (' + (error.message || 'unreadable PDF page') + '). Original retained.'); file.status = 'partial';
             }
-            // Release this page's read result; its text is already in the committed output, and the file-wide array must not keep it alive.
-            pending[index] = null;
-            committed = index; for (const open of gates.splice(0)) open();
-            reportPageProgress(index, count, sourceName);
+            // Release this page's read result; its text is already in the committed output.
+            if (entry.pending && index <= entry.count) entry.pending[index] = null;
+            if (entry.state) { entry.state.committed = index; for (const open of entry.state.gates.splice(0)) open(); }
+            count('pagesCommitted');
+            reportPageProgress(index, pageTotal, sourceName);
           }
-          } finally {
-            committed = Infinity; for (const open of gates.splice(0)) open();
-          }
-          notice('PDF text order, octave marks, rhythm and image/vector notation may be incomplete. Text extraction is not a faithful musical transcription.');
         } finally {
-          signal?.removeEventListener('abort', abort);
-          if (document) await document.destroy(); else await loading.destroy();
+          if (entry.state) { entry.state.committed = Infinity; for (const open of entry.state.gates.splice(0)) open(); }
         }
+        notice('PDF text order, octave marks, rhythm and image/vector notation may be incomplete. Text extraction is not a faithful musical transcription.');
       }
     } catch (error) {
       throwIfAborted(signal);
       notice('extraction failed (' + (error.message || 'unsupported encoding or source') + '). Original retained.'); file.status = file.extractedPages ? 'partial' : 'failed';
     }
+    } finally {
+      await releaseEntry(entry);
+      pump();
+    }
+  }
+  } finally {
+    for (let index = 0; index < entries.length; index++) { const pending = entries[index]; entries[index] = null; if (pending) await releaseEntry(pending); }
   }
   const preparedText = pages.map(p => {
     const literalText = sourceLines(p.text).map(line => isReservedImportMetadataLine(line) ? 'Literal source metadata: ' + line : line).join('\n');

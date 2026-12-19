@@ -203,7 +203,7 @@ function issueBlock(issues, heading = 'Check before relying on these drafts', op
   const actionItems = grouped.actions.map(group => {
     const text = esc(rawText(group.text));
     if (group.verbatim) return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="1">${text}</li>`;
-    return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${text}<details class="issue-raw"><summary>Show details (${group.count})</summary><ul>${group.items.map(item => `<li>${esc(rawText(item))}</li>`).join('')}</ul></details></li>`;
+    return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${text}<details class="issue-raw"><summary>Show details (${group.count})</summary><div class="issue-raw-items">${group.items.map(item => `<p>${esc(rawText(item))}</p>`).join('')}</div></details></li>`;
   }).join('');
   return `<details class="issues"${open ? ' open' : ''}><summary>${esc(headerText(grouped))}</summary><ul>${actionItems}</ul></details>${notes}`;
 }

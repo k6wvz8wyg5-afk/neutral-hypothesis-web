@@ -36,6 +36,475 @@ const ROW_TEMPLATES = [
     key: 'register', re: /^source register extends outside preferred range/,
     text: (file, n) => `${file}: ${n} ${plural(n, 'line extends', 'lines extend')} outside the preferred range. The original notes were kept; check the register before relying on it.`,
   },
+  {
+    key: 'source-tonic', re: /^source (?:tonic|sruti) is retained but not applied automatically/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line records', 'lines record')} a source tonic or sruti that is not applied automatically. Set Sa in the practice settings to match your source before listening.`,
+  },
+  {
+    key: 'unresolved-tempo', re: /^unresolved source tempo\./,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line has', 'lines have')} a tempo that is missing or outside 20–400 BPM. Correct the tempo in the source; until then the selected tempo is used.`,
+  },
+  {
+    key: 'song-heading', re: /^song heading text is retained as a title\/comment/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line is a song heading', 'lines are song headings')}. The text is kept as a title and is not played; the notation below it remains a source draft, so compare it with the source before relying on it.`,
+  },
+  {
+    key: 'same-line-section', re: /^same-line section material needs classification/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line puts', 'lines put')} section material on the same line as notation. No melody was generated for it; move the section label to its own line with a supported heading.`,
+  },
+  {
+    key: 'unresolved-activity-heading', re: /^unresolved activity heading;/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'heading is', 'headings are')} not a supported activity, so no substitute was generated. Rename ${plural(n, 'it', 'them')} to a supported activity heading in the source.`,
+  },
+  {
+    key: 'unknown-source-heading', re: /^unknown source heading;/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'heading is', 'headings are')} not recognised, so the rows after ${plural(n, 'it stay', 'them stay')} unclassified. Use a supported activity heading above those rows.`,
+  },
+  {
+    key: 'notation-placeholder', re: /^unresolved notation placeholder;/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line contains', 'lines contain')} a question-mark placeholder, and no substitute was generated. Replace the placeholder with the intended notation in the reviewed reading.`,
+  },
+  {
+    key: 'latin-syllables', re: /^Latin swara syllables need explicit numbered notation review/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} Latin swara syllables, and ${plural(n, 'that line does not play', 'those lines do not play')}. Rewrite ${plural(n, 'it', 'them')} in numbered notation, for example S R G, in the reviewed reading.`,
+  },
+  {
+    key: 'non-latin-notation', re: /^non-Latin swaras or dotted register notation needs explicit transliteration/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} non-Latin swaras or dotted register notation, and ${plural(n, 'that line does not play', 'those lines do not play')}. Transliterate ${plural(n, 'it', 'them')} into numbered notation with explicit register marks.`,
+  },
+  {
+    key: 'unknown-heading-notation', re: /^notation retained under an unknown heading;/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line of notation sits', 'lines of notation sit')} under an unknown heading and is not assigned to an activity. Add a supported activity heading above ${plural(n, 'it', 'them')}.`,
+  },
+  {
+    key: 'row-over-4096', re: /^row exceeds 4096 events\./,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'row has', 'rows have')} more than 4096 events and ${plural(n, 'does not play', 'do not play')}. Split ${plural(n, 'it', 'them')} into shorter rows in the reviewed reading.`,
+  },
+  {
+    key: 'expression-marks', re: /^original expression marks retained;/,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line has', 'lines have')} expression marks that plain playback does not interpret. Compare the marks with the original source before relying on the playback.`,
+  },
+  {
+    key: 'no-pitched-notes', re: /^No pitched notes\./,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line has', 'lines have')} no pitched notes, so ${plural(n, 'it does not play', 'they do not play')}. Check that the line contains numbered swaras, or remove it.`,
+  },
+];
+
+// Messages that are not row messages ("name, line N: ..."). Each entry maps a generated string to an action.
+// `file` is the capture-group index of the source or activity name (null when the message has no name).
+// Phrases checked by browser_qa.mjs (for example "outside the selected range", "song-bound practice identified ...
+// remains available" and "source-derived draft ... provisional ... no generated substitute was added") are kept in the
+// action text.
+const OTHER_TEMPLATES = [
+  {
+    key: 'prepared-music-draft', re: /^Prepared music is an editable draft\./, file: null,
+    text: () => 'The prepared music is an editable draft. Compare its register, timing and expression with the source before relying on it.',
+  },
+  {
+    key: 'nominal-pitch-anchors', re: /^(.*?): nominal pitch anchors and paths only;/, file: 1,
+    text: (file) => `${file}: only the nominal pitch anchors and paths are known. Compare the pitch anchors and paths with the source's raga grammar and gamakas before relying on them.`,
+  },
+  {
+    key: 'corrected-reading', re: /^Corrected reading is active\. Original PDF declaration studies were not re-added/, file: null,
+    text: () => 'The corrected reading is active, and the original PDF declaration studies were not added again. Put any study you need as explicit notation in the corrected reading, or open the original PDF and read it again.',
+  },
+  {
+    key: 'nominal-catalog-override', re: /^Your selected nominal catalog profile is used for this draft;/, file: null,
+    text: () => 'The selected nominal catalog profile is used for this draft, and the saved profile’s contextual restrictions are not applied. Review the override before saving.',
+  },
+  {
+    key: 'saved-raga-paths-reused', re: /^Saved raga paths were reused because no plain-text raga\/path declaration/, file: null,
+    text: () => 'Saved raga paths were reused because no raga or path declaration was recognised in the sources. Check the raga paths against your source before relying on this draft.',
+  },
+  {
+    key: 'example-private-source', re: /^Private source example\. Referenced PDFs are not included/, file: null,
+    text: () => 'This is an example source. Its referenced PDFs are not included, so import the PDFs separately if you need them.',
+  },
+  {
+    key: 'example-illustrative', re: /^Illustrative notation for trying the interface/, file: null,
+    text: () => 'This is illustrative notation for trying the interface. It is not a song or guru transcription; do not use it as one.',
+  },
+  {
+    key: 'source-rows-over-256', re: /^More than 256 source rows;/, file: null,
+    text: () => 'The source has more than 256 rows, and the rest is kept without partial coverage. Split the source into shorter files and prepare each one.',
+  },
+  {
+    key: 'notices-omitted', re: /^(\d+) additional preparation notices are omitted from this summary/, file: null,
+    text: (_file, m) => `${m[1]} more preparation ${Number(m[1]) === 1 ? 'notice is' : 'notices are'} not shown in this summary. The original source is kept; check it for the omitted ${Number(m[1]) === 1 ? 'notice' : 'notices'}.`,
+  },
+  {
+    key: 'equivalent-documents', re: /^(.*?): equivalent prepared source documents use the first combined choice/, file: 1,
+    text: (file) => `${file}: equivalent source documents were combined into one choice. Check the original documents and their rows before relying on the combined choice.`,
+  },
+  {
+    key: 'rows-separate-clocks', re: /^(.*?): rows remain separate because their clocks differ/, file: 1,
+    text: (file) => `${file}: the rows stay separate because their clocks differ or the combined size exceeds 4096 events. Play each row on its own.`,
+  },
+  {
+    key: 'no-playable-song-reading', re: /^No playable song notation was prepared from this reading\./, file: null,
+    text: () => 'No playable song notation was prepared from this reading. Add the notation as explicit text in the note if you need it to play; the original attachments remain available for reference.',
+  },
+  {
+    key: 'no-playable-source-song', re: /^No playable source song notation is recorded\./, file: null,
+    text: () => 'No playable song notation is recorded. The exercises use the resolved raga paths and do not transcribe the song melody; add the notation as text if you need the melody.',
+  },
+  {
+    key: 'resolve-raga-paths', re: /^Resolve the raga paths before proposing movement\./, file: null,
+    text: () => 'Movement cannot be proposed until the raga paths are resolved. Choose the raga in the practice settings or declare its paths in the source.',
+  },
+  {
+    key: 'free-time-alapana', re: /^Source alapana is free-time:/, file: null,
+    text: () => 'The source alapana is free-time, so its contour timing is not metered. Write a separate timing draft if you need exact contour timing.',
+  },
+  {
+    key: 'no-app-contextual-study', re: /^No app-designed contextual study is available for this raga;/, file: null,
+    text: () => 'No app-designed contextual study exists for this raga, so none was added. Use the explicit notation in the reading, or compare the gamakas with your source.',
+  },
+  {
+    key: 'movement-experimental', re: /^Movement is an experimental listening draft;/, file: null,
+    text: () => 'The movement is an experimental listening draft. Compare it with the original performance before relying on it.',
+  },
+  {
+    key: 'no-eligible-phrase-context', re: /^No eligible phrase context matched; notes remain plain\./, file: null,
+    text: () => 'No phrase context matched, so the notes play plain. Check the phrase markings in the source if you need the expression.',
+  },
+  {
+    key: 'raga-unresolved', re: /^Raga unresolved\. Explicit numbered swaras can play/, file: null,
+    text: () => 'The raga is unresolved. Explicit numbered swaras play as nominal pitches only; generic variants, varisais and missing-section studies need a resolved raga. Choose the raga in the practice settings.',
+  },
+  {
+    key: 'raga-name-blank', re: /^The imported raga name is blank\./, file: null,
+    text: () => 'The raga name in the source is blank, so no raga was assigned. Choose the intended raga profile in the practice settings before using the declared paths.',
+  },
+  {
+    key: 'more-than-one-raga', re: /^More than one raga is declared\./, file: null,
+    text: () => 'More than one raga is declared, so none was assigned. Choose the intended raga profile in the practice settings, or remove the extra declaration from the source.',
+  },
+  {
+    key: 'melakarta-invalid', re: /^Melakarta metadata is invalid or conflicting\./, file: null,
+    text: () => 'The Melakarta metadata is invalid or conflicting, so raga-dependent exercises were not generated. Correct the Melakarta declaration in the source and prepare again; explicit numbered notes remain available.',
+  },
+  {
+    key: 'mela-override-not-applied', re: /^Selected raga override was not applied because source Mela metadata/, file: null,
+    text: () => 'The selected raga override was not applied because the source Mela metadata is invalid or contradictory. Correct or remove that Mela declaration in the prepared-source review text and prepare again.',
+  },
+  {
+    key: 'raga-mela-conflict', re: /^Raga and Melakarta metadata conflict:/, file: null,
+    text: () => 'The raga and Melakarta declarations conflict, so raga-dependent exercises were not generated. Correct the parent Mela or the raga name in the source and prepare again; explicit numbered notes remain available.',
+  },
+  {
+    key: 'mela-nominal-only', re: /^Supplied Mela is compatible with the nominal swara set only/, file: null,
+    text: () => 'The Mela matches the nominal swara set only; that does not confirm a unique janya parent or raga grammar. Check the parent raga in your source before relying on its exercises.',
+  },
+  {
+    key: 'profile-override-bypassed-paths', re: /^Selected profile override bypassed imported ascending\/descending/, file: null,
+    text: () => 'The selected profile replaced the ascending and descending paths declared in the source. Compare the saved or catalog paths with the source’s path text before relying on them.',
+  },
+  {
+    key: 'explicit-profile-override', re: /^Selected explicit profile overrides imported raga metadata/, file: null,
+    text: () => 'The explicitly selected profile replaced the raga metadata from the source, and that metadata is not verified. Compare the selected profile with your source.',
+  },
+  {
+    key: 'raga-not-in-catalog', re: /^Selected raga “.*” is not in the nominal catalog/, file: null,
+    text: () => 'The selected raga is not in the nominal catalog. Declare its ascending and descending paths explicitly in the source.',
+  },
+  {
+    key: 'raga-override-imported', re: /^Selected raga overrides imported metadata;/, file: null,
+    text: () => 'The selected raga replaced the imported metadata. Compare it with your original source before relying on it.',
+  },
+  {
+    key: 'paths-needed', re: /^Both ascending and descending paths are needed;/, file: null,
+    text: () => 'Both ascending and descending paths are needed, and none was guessed. Declare both paths in the source and prepare again.',
+  },
+  {
+    key: 'paths-invalid-conflict', re: /^Declared paths are invalid or conflict;/, file: null,
+    text: () => 'The declared paths are invalid or conflict, and none was discarded silently. Correct the ascending and descending declarations in the source and prepare again.',
+  },
+  {
+    key: 'paths-from-S', re: /^Declare paths from S to S' and back;/, file: null,
+    text: () => 'Declare the paths from S to S′ and back. The endpoint registers of an unknown raga are not guessed, so enter them explicitly.',
+  },
+  {
+    key: 'explicit-paths-differ', re: /^Imported explicit paths differ from the named nominal outline;/, file: null,
+    text: () => 'The explicit paths in the source differ from the named nominal outline, and the explicit paths were kept. Compare them with your original source before relying on them.',
+  },
+  {
+    key: 'practice-tempo-override', re: /^Selected practice tempo overrides source tempo for listening;/, file: null,
+    text: () => 'The selected practice tempo overrides the source tempo for listening. Each source row keeps its original BPM; set the tempo you want in the practice settings.',
+  },
+  {
+    key: 'source-tempos-conflict', re: /^Source tempos are conflicting or invalid;/, file: null,
+    text: () => 'The source tempos conflict or are invalid, so the selected tempo is used provisionally. Check the tempo against the source before relying on the timing.',
+  },
+  {
+    key: 'source-tala-unresolved', re: /^Source tala is unresolved or conflicting;/, file: null,
+    text: () => 'The source tala is unresolved or conflicting, so the selected count is used. Check the count against the source before relying on the pulses.',
+  },
+  {
+    key: 'activity-extraction-unresolved', re: /^(song|alapana|kalpanaSwara): imported source extraction is unresolved;/, file: 1,
+    text: (file) => `${file}: the imported source extraction is unresolved, so no generated substitute was added. Open the original attachment and add this material as explicit notation in the note to use it.`,
+  },
+  {
+    key: 'source-derived-drafts', re: /^(song|alapana|kalpanaSwara): (\d+) source-derived drafts? (?:is|are) available/, file: 1,
+    text: (file, m) => {
+      const count = Number(m[2]);
+      return `${file}: ${count} source-derived ${count === 1 ? 'draft is' : 'drafts are'} available, but the reading is not fully confirmed. These drafts are provisional; no generated substitute was added. Compare each one with the original source before relying on it.`;
+    },
+  },
+  {
+    key: 'song-not-fully-read', re: /^song: attached song material was not fully read;/, file: null,
+    text: (_file, m, items) => /song-bound practice identified/.test(items[0])
+      ? 'song: attached song material was not fully read. The song-bound practice identified in the current reading remains available. No substitute was added for unread attachment content; open the attachment and compare it with the practice before relying on it.'
+      : 'song: attached song material was not fully read, and no song practice was identified in the current reading. The original remains available for later review.',
+  },
+  {
+    key: 'imported-page-label', re: /^(.*?): imported page label is unresolved;/, file: 1,
+    text: (file) => `${file}: the page label is unresolved, so the original text is kept as it was. Check the page order in the original before relying on the page references.`,
+  },
+  {
+    key: 'logical-source-credit', re: /^(.*?): logical source credit is blank;/, file: 1,
+    text: (file) => `${file}: the source credit is blank. The file identity and clock are unchanged; add the credit in the source if you want it listed.`,
+  },
+  {
+    key: 'source-study-raga-unresolved', re: /^Resolve the source raga before reading its declared study notation\./, file: null,
+    text: () => 'The source raga must be chosen before its declared study notation can be read. Choose or declare the raga, then prepare again.',
+  },
+  {
+    key: 'profile-validation-failed', re: /(?:^|: )(?:Jaganmohini )?[Pp]rofile validation failed/, file: null,
+    text: () => 'The raga profile failed validation, so no source study was inferred. Check the raga profile in the catalog, then prepare again.',
+  },
+  {
+    key: 'counted-grid-symbols', re: /^(.*?): counted-grid symbol conventions are incomplete;/, file: 1,
+    text: (file) => `${file}: the counted-grid symbol conventions are incomplete, so no grid was inferred. Write the grid’s symbols out in the note or add the symbol key.`,
+  },
+  {
+    key: 'counted-grid-unreadable', re: /^(.*?): .*\. No partial counted grid was substituted;/, file: 1,
+    text: (file) => `${file}: the counted grid could not be read, so no partial grid was used. Check the grid’s rows and symbols against the original source.`,
+  },
+  {
+    key: 'sketch-outside-range', re: /^(.*?), sketch line \d+: .*outside the selected range/, file: 1,
+    text: (file) => `${file}: a sketch line is outside the selected range, so no pitch was folded into it. Widen the practice range in the settings, or correct the sketch, then prepare again.`,
+  },
+  {
+    key: 'sketch-unreadable', re: /^(.*?), sketch line \d+: /, file: 1,
+    text: (file) => `${file}: a sketch line could not be read, so it was not used. Check the sketch against the original source; the original remains available.`,
+  },
+  {
+    key: 'conflicting-swara-aliases', re: /^(.*?): conflicting local swara aliases;/, file: 1,
+    text: (file) => `${file}: the local swara aliases conflict, so no study was inferred. Use one spelling for each swara in the source and prepare again.`,
+  },
+  {
+    key: 'extraction-failed', re: /^(.*?): extraction failed \(/, file: 1,
+    text: (file) => `${file}: text extraction failed, so the original is kept without text. Check the file opens in its own app, then import it again.`,
+  },
+  {
+    key: 'rich-text-unsupported', re: /^(.*?): rich-text\/HTML\/office-document extraction is not supported\./, file: 1,
+    text: (file) => `${file}: rich-text, HTML and office documents are not extracted. Paste the plain note text, or export a PDF or plain-text copy and import that.`,
+  },
+  {
+    key: 'audio-reference-only', re: /^(.*?): audio retained as a reference; audio-to-melody transcription is not supported\./, file: 1,
+    text: (file) => `${file}: the audio is kept as a reference only; the app does not transcribe audio to melody. Write the notation as text in the note if you need it to play.`,
+  },
+  {
+    key: 'file-format-unsupported', re: /^(.*?): file format is not supported for text extraction\./, file: 1,
+    text: (file) => `${file}: this file format cannot be read for text. Use a plain-text file, a PDF or a supported image.`,
+  },
+  {
+    key: 'file-size-limit', re: /^(.*?): empty, larger than 16 MiB, or beyond the 32 MiB batch limit;/, file: 1,
+    text: (file) => `${file}: the file is empty, larger than 16 MiB, or beyond the 32 MiB batch limit, so no text was extracted. Import a smaller file, or fewer files at once.`,
+  },
+  {
+    key: 'page-limit-64', re: /^(.*?): 64-page extraction limit reached;/, file: 1,
+    text: (file) => `${file}: the 64-page extraction limit was reached, so no text was extracted. Split the PDF into parts of 64 pages or fewer and import each part.`,
+  },
+  {
+    key: 'image-ocr-unavailable', re: /^(.*?): image OCR is not installed in this offline version\./, file: 1,
+    text: (file) => `${file}: image OCR is not available in this offline version. Type or paste the notation from the image as text in the note.`,
+  },
+  {
+    key: 'batch-page-limit', re: /^(.*?): \d+ pages fit the 64-page batch limit\./, file: 1,
+    text: (file) => `${file}: only the first pages fit the 64-page batch limit. The remaining pages are kept in the original; import them as a separate file to read them.`,
+  },
+  {
+    key: 'filename-or-aliases-invalid', re: /^(.*?): filename or aliases are empty, oversized/, file: 1,
+    text: (file) => `${file}: the file name or aliases are unusable, so no text was extracted. Rename the file to a short plain name and import it again.`,
+  },
+  {
+    key: 'revision-checksum-invalid', re: /^(.*?): source revision checksum is invalid;/, file: 1,
+    text: (file) => `${file}: the source revision checksum is invalid, so no text was extracted. Import the file again.`,
+  },
+  {
+    key: 'local-file-unreadable', re: /^(.*?): could not read the local file;/, file: 1,
+    text: (file) => `${file}: the app could not read the file, so no text was extracted. Import the file again from Files or iCloud Drive.`,
+  },
+  {
+    key: 'page-over-char-limit', re: /^(.*?): page (\d+) exceeds the 500,000-character extraction limit;/, file: 1,
+    text: (file, m) => `${file}: page ${m[2]} is longer than the 500,000-character extraction limit, so no partial text was added. Add that page’s notation as text in the note to use it.`,
+  },
+  {
+    key: 'page-null-characters', re: /^(.*?): page (\d+) contains unresolved null characters;/, file: 1,
+    text: (file, m) => `${file}: page ${m[2]} contains unreadable null characters, so no musical text was added. Add that page’s notation as text in the note to use it.`,
+  },
+  {
+    key: 'pdf-context-empty', re: /^(.*?): page 1 context was empty;/, file: 1,
+    text: (file) => `${file}: the first-page study context is empty, so no later study declarations were inferred. Add any study notation as text in the note if you need it.`,
+  },
+  {
+    key: 'pdf-context-checksum', re: /^(.*?): page 1 study context was not used because the exact PDF revision checksum is unavailable/, file: 1,
+    text: (file) => `${file}: the first-page study context was not used because the PDF’s exact revision checksum is unavailable. Import the PDF again, or add the study notation as text.`,
+  },
+  {
+    key: 'pdf-context-over-limit', re: /^(.*?): page 1 context exceeds the 500,000-character extraction limit;/, file: 1,
+    text: (file) => `${file}: the first-page study context is longer than the 500,000-character limit, so no context was added. Add the study notation as text in the note.`,
+  },
+  {
+    key: 'pdf-context-null-characters', re: /^(.*?): page 1 context contains unresolved null characters;/, file: 1,
+    text: (file) => `${file}: the first-page study context contains unreadable null characters, so no study context was added. Add the study notation as text in the note.`,
+  },
+  {
+    key: 'pdf-context-supplies-declarations', re: /^(.*?): page 1 supplies declarations as context for later pages of this exact PDF\./, file: 1,
+    text: (file) => `${file}: the first page declares study context for later pages of this PDF, and it is not played as notation. Check the later pages against those declarations before relying on them.`,
+  },
+  {
+    key: 'pdf-context-unavailable', re: /^(.*?): page 1 study context was unavailable;/, file: 1,
+    text: (file) => `${file}: the first-page study context was unavailable and was not played as notation. Check the original PDF before relying on its later pages.`,
+  },
+  {
+    key: 'pdf-ocr-no-text', re: /^(.*?): (?:page \d+: )?rendered-page OCR found no text\./, file: 1,
+    text: (file) => `${file}: OCR found no text on the page. Native declarations and text, if present, are kept; open the original page and add its notation as text in the note if you need it.`,
+  },
+  {
+    key: 'both-readings-over-limit', re: /^(.*?): (?:page \d+: )?both raw text readings exceed the 500,000-character retention limit\./, file: 1,
+    text: (file) => `${file}: both text readings are longer than the 500,000-character limit, so no partial reading was stored. Add the notation as text in the note.`,
+  },
+  {
+    key: 'native-path-octaves', re: /^(.*?): (ascending|descending) path octaves were not saved\./, file: 1,
+    text: (file, m) => `${file}: the native ${m[2]} path octaves were not saved, so the original profile is kept. Check the register of varisais from this path before using them.`,
+  },
+  {
+    key: 'native-context-rules', re: /^(.*?): native context rules are preserved, but web enforcement must be checked/, file: 1,
+    text: (file) => `${file}: the native context rules are kept, but the web app does not enforce them. Check the rules against the source before generating new exercises.`,
+  },
+  {
+    key: 'native-singing-range-missing', re: /^(.*?): no native singing range was saved;/, file: 1,
+    text: (file) => `${file}: no singing range was saved in the native file. The app’s default G♯3–G♯5 range is used for generated exercises; set the range in the practice settings if your source has one.`,
+  },
+  {
+    key: 'native-queues-templates', re: /^(.*?): saved queues\/templates\/rhythm choices are retained/, file: 1,
+    text: (file) => `${file}: saved queues, templates and rhythm choices are kept in the native metadata, but the web controls do not reproduce them all. Set the practice controls by hand if you need them.`,
+  },
+  {
+    key: 'native-speed-retained', re: /^(.*?): native speed .* is retained in original metadata;/, file: 1,
+    text: (file) => `${file}: the native speed is kept in the metadata, and web playback uses 1×. Set the speed in the practice settings if you need another one.`,
+  },
+  {
+    key: 'native-range-retained', re: /^(.*?): native singing range is retained in original metadata;/, file: 1,
+    text: (file) => `${file}: the native singing range is kept in the metadata, but web range checks are off for these bounds. Check the notes against the range in your source.`,
+  },
+  {
+    key: 'native-contours-preserved', re: /^(.*?): multiple\/nonpitch contours are preserved as native expression data;/, file: 1,
+    text: (file) => `${file}: multiple or non-pitch contours are kept as native expression data, and no combined curve was made. Check the expression data in the native file.`,
+  },
+  {
+    key: 'native-expression-no-contour', re: /^(.*?): a saved expression mark has no playable contour\./, file: 1,
+    text: (file) => `${file}: a saved expression mark has no playable contour, so the web guide cannot play its gamaka. Check the gamaka against the source.`,
+  },
+  {
+    key: 'native-unplaced-expressions', re: /^(.*?): unplaced native expressions\/boundaries remain unresolved/, file: 1,
+    text: (file) => `${file}: some native expressions or phrase boundaries are not placed on notes and remain unresolved. Check their position in the native file before relying on the phrase.`,
+  },
+  {
+    key: 'native-activity-label-missing', re: /^(.*?): no saved four-activity label;/, file: 1,
+    text: (file) => `${file}: no activity label was saved, so the activity is mapped provisionally. Check the activity against the source heading.`,
+  },
+  {
+    key: 'native-eduppu', re: /^(.*?): native eduppu is retained;/, file: 1,
+    text: (file) => `${file}: the native eduppu (pickup) is kept. Check the pickup and count-in against the source before using the web guide.`,
+  },
+  {
+    key: 'native-phrase-tala', re: /^(.*?): native phrase-specific tala is retained/, file: 1,
+    text: (file) => `${file}: the phrase-specific tala is kept in the metadata, and the web cycle display uses the lesson setting. Confirm the pulses against the source before listening.`,
+  },
+  {
+    key: 'native-free-time', re: /^(.*?): native free-time source is preserved;/, file: 1,
+    text: (file) => `${file}: the native free-time source is kept. The saved unit durations are a reference only, not a metered alapana performance.`,
+  },
+  {
+    key: 'native-lyric-alignment', re: /^(.*?): lyric alignment is retained in native metadata;/, file: 1,
+    text: (file) => `${file}: lyric alignment is kept in the native metadata. Web highlighting follows the notes, not the lyrics; check the lyrics against the source.`,
+  },
+  {
+    key: 'native-variant-absent', re: /^(.*?): saved active variant is absent;/, file: 1,
+    text: (file) => `${file}: the saved active variant is missing, so the first retained variant is selected. Choose the intended variant in the practice settings.`,
+  },
+  {
+    key: 'native-activity-unresolved', re: /^(.*?): a saved activity selection cannot be resolved in the selected variant;/, file: 1,
+    text: (file) => `${file}: the saved activity selection does not exist in the selected variant. Choose the activity again in the practice settings.`,
+  },
+  {
+    key: 'native-caf-no-wav', re: /^(.*?): (.*?) Original CAF retained without a WAV playback copy;/, file: 1,
+    text: (file) => `${file}: browser playback is unavailable for this audio because no WAV copy could be made. Play the original CAF file in the native app, or import a WAV copy.`,
+  },
+  {
+    key: 'generated-study-unavailable', re: /^(alapana|kalpanaSwara): (.*)$/, file: 1,
+    text: (file, m) => `${file}: a generated path study could not be prepared (${m[2].replace(/\.$/, '')}). Change the practice range or the raga in the practice settings, or write this material as explicit notation in the note.`,
+  },
+  {
+    key: 'varisai-option-unavailable', re: /^(Ascending \/ descending|Sarali-style|Jantai-style|Dhattu-style|Upper register|Lower register|Alankara-style): (.*)$/, file: 1,
+    text: (file, m) => `${file} exercise could not be generated for this raga and range (${m[2].replace(/\.$/, '')}). Change the raga or the practice range, or write the exercise as explicit notation in the note.`,
+  },
+  {
+    key: 'attachment-format', re: /^(.*?): original retained; this attachment format is not read as notation\./, file: 1,
+    text: (file) => `${file}: this file type (not PDF, image, text or audio) cannot be read as notation, so it is kept for reference only. Add its notation as text in the note to use it, or save the file as a PDF or text file and import it again.`,
+  },
+  {
+    key: 'quick-start-attachments', re: /^Quick start: attached notation has not been read for music;/, file: null,
+    text: () => 'Quick start: the attached notation has not been read for music. Open “Original note and files” and choose “Prepare all activities from my sources” to read it, then check the result.',
+  },
+  {
+    key: 'page-over-extraction-limit', re: /^(.*?): page (\d+) exceeds the 500,000-character extraction limit;/, file: 1,
+    text: (file, m) => `${file}: page ${m[2]} has more text than the 500,000-character limit, so it was not added. Split the file into smaller parts and prepare each part, or add this page’s notation as text in the note.`,
+  },
+  {
+    key: 'page-null-characters', re: /^(.*?): page (\d+) contains unresolved null characters;/, file: 1,
+    text: (file, m) => `${file}: page ${m[2]} contains characters the reader could not decode, so no text was taken from it. Open that page in the original and copy its notation into the note as text.`,
+  },
+  {
+    key: 'batch-page-limit', re: /^(.*?): only the first (\d+) of (\d+) pages fit the 64-page batch limit\./, file: 1,
+    text: (file, m) => `${file}: only the first ${m[2]} of ${m[3]} pages were read, because one import holds at most 64 pages. Split the PDF into parts of up to 64 pages and prepare each part; the remaining pages are kept in the original.`,
+  },
+  {
+    key: 'page-one-study-context', re: /^(.*?): page 1 study context was unavailable;/, file: 1,
+    text: (file) => `${file}: the study declarations on page 1 could not be read, so they were not used. Check page 1 of the original for the raga, path and tala declarations, and write them into the note as text.`,
+  },
+  {
+    key: 'extraction-failed', re: /^(.*?): extraction failed \(.*\)\. Original retained\./, file: 1,
+    text: (file) => `${file}: the file could not be read. The original is kept; check that it opens and is not password-protected, or add its notation as text in the note.`,
+  },
+  {
+    key: 'expression-without-pitch', re: /^Expression needs a preceding pitch;/, file: null,
+    text: () => 'An expression mark has no pitch before it, so it was not applied. The mark is kept in the source; place it after the note it applies to, or remove it.',
+  },
+  {
+    key: 'study-cycle-count', re: /^(?:(.*?): )?(one complete cycle-count declaration is required|declared grid cycle count is outside supported bounds)$/, file: 1,
+    text: (file, m) => `${file ? file + ': ' : ''}${m[2] === 'one complete cycle-count declaration is required' ? 'the source study needs exactly one cycle-count declaration, such as “retain 4 complete cycles”.' : 'the declared cycle count is outside the supported range of 1 to 256.'} Write one declaration in the source and prepare again.`,
+  },
+  {
+    key: 'jaganmohini-profile-check', re: /^Jaganmohini profile validation failed; no source study was inferred\./, file: null,
+    text: () => 'The Jaganmohini raga profile did not pass its check, so no source study was inferred from this source. Compare the raga paths in the source with the profile, then prepare again.',
+  },
+  {
+    key: 'song-exercise-input', re: /^A saved song and the exercise template collection are required\./, file: null,
+    text: () => 'This song could not be matched with the exercise templates, so its generated exercises are not shown. Open the song again; if it remains, restore a verified backup.',
+  },
+  {
+    key: 'native-web-limit', re: /^(.*?): (invalid (?:ascending|descending) path octaves\.|invalid preferred singing range\.|lesson title exceeds the web limit of 500 characters)/, file: 1,
+    text: (file, m) => `${file}: ${m[2].startsWith('lesson title') ? 'the title is longer than the 500-character web limit' : m[2].startsWith('invalid preferred') ? 'the preferred singing range is not valid' : 'the path octaves are outside the raga’s allowed octaves'}, so this item was not restored. Correct it in the native app, make a new backup, and restore that backup.`,
+  },
+  {
+    key: 'category-no-generated-study', re: /^(sarali|jantai|dhattu|alankara|alapana|kalpanaSwara|ascendingDescending|song|upperRegister|lowerRegister): (.*)$/, file: 1,
+    text: (file) => `${file}: no generated study fits the selected range, so none was made for this activity. Widen the range in the practice settings, or use the explicit notation in the reading.`,
+  },
 ];
 
 // Row messages carry a page suffix ("name.pdf · revision x · page 3"); it is removed from the group key.
@@ -93,6 +562,12 @@ function classify(text) {
     const category = core.split(/(?<=\.)\s|;\s/)[0];
     return { kind: 'row', file, key: `row|generic|${file}|${category}`, template: null, message: category };
   }
+  for (const t of OTHER_TEMPLATES) {
+    if ((m = t.re.exec(text))) {
+      const file = t.file ? m[t.file] : null;
+      return { kind: t.key, file, key: `${t.key}|${file ?? ''}`, template: t, args: m };
+    }
+  }
   return null;
 }
 
@@ -120,6 +595,7 @@ function actionText(group) {
       if (group.templateKey) return ROW_TEMPLATES.find(t => t.key === group.templateKey).text(file, n);
       return `${file}: ${n} ${plural(n, 'line has', 'lines have')} an issue without a standard instruction (${group.message}). Open Show details and correct each named line in the reviewed reading.`;
     default:
+      if (group.template) return group.template.text(group.file, group.args, group.items);
       return group.items[0];
   }
 }
@@ -155,9 +631,15 @@ export function verifyGrouping(input, result) {
   return { ok: problems.length === 0, problems };
 }
 
+// Catch-all text: the original message plus one action, so an unmatched message still says what to do.
+const OTHER_ACTION = 'Open the original source and check this item before relying on the draft.';
+function otherText(item) {
+  return `${typeof item === 'string' ? item : JSON.stringify(item)} ${OTHER_ACTION}`;
+}
+
 function fallback(list) {
   const actions = list.map((item, index) => ({
-    key: `other#${index}`, kind: 'other', file: null, pages: [], text: typeof item === 'string' ? item : JSON.stringify(item),
+    key: `other#${index}`, kind: 'other', file: null, pages: [], text: otherText(item),
     count: 1, items: [item], verbatim: true,
   }));
   return { actions, notes: [], total: list.length };
@@ -181,7 +663,11 @@ export function groupIssues(issues) {
     const key = info ? info.key : `other#${index}`;
     if (!groups.has(key)) {
       const kind = info ? info.kind : 'other';
-      groups.set(key, { key, kind, file: info?.file ?? null, pages: [], templateKey: info?.template?.key ?? null, message: info?.message ?? null, verbatim: !info, items: [] });
+      groups.set(key, {
+        key, kind, file: info?.file ?? null, pages: [], templateKey: info?.template?.key ?? null, message: info?.message ?? null,
+        template: info?.template ?? null,
+        args: info?.args ?? null, verbatim: !info, items: [],
+      });
       order.push(key);
     }
     const group = groups.get(key);
@@ -192,7 +678,7 @@ export function groupIssues(issues) {
     const group = groups.get(key);
     group.pages = [...new Set(group.pages)].sort((a, b) => a - b);
     group.count = group.items.length;
-    group.text = group.verbatim ? (typeof group.items[0] === 'string' ? group.items[0] : JSON.stringify(group.items[0])) : actionText(group);
+    group.text = group.verbatim ? otherText(group.items[0]) : actionText(group);
     return group;
   });
   const noteGroups = [...notes.values()].map(group => ({ ...group, count: group.items.length, text: noteText(group) }));
