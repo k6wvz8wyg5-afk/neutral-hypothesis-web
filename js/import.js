@@ -392,15 +392,17 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
     const file = { id: inputs[index]?.id || null, originalName: name, sourceName, originalNames, aliasNames: originalNames.filter(n => n !== name), type, bytes: blob?.size || 0, sha256: digest, extractedPages: 0, method: null, studyActivityHints: studyActivityHints(name), status: 'retained', issues: [] };
     files.push(file);
     function notice(message) { const value = sourceName + ': ' + message; issues.push(value); file.issues.push(value); }
+    // Returns true only when the text was stored; every refusal emits its own notice and returns false.
     function append(text, pageNumber, method) {
-      if (typeof text !== 'string' || !text.trim()) { notice('page ' + pageNumber + ' has no readable text. Original retained.'); file.status = 'partial'; return; }
-      if (text.length > EXTRACTION_LIMITS.characters - totalCharacters) { notice('page ' + pageNumber + ' exceeds the 500,000-character extraction limit; no partial page was added.'); file.status = 'partial'; return; }
-      if (text.includes('\0')) { notice('page ' + pageNumber + ' contains unresolved null characters; no musical text was added.'); file.status = 'partial'; return; }
+      if (typeof text !== 'string' || !text.trim()) { notice('page ' + pageNumber + ' has no readable text. Original retained.'); file.status = 'partial'; return false; }
+      if (text.length > EXTRACTION_LIMITS.characters - totalCharacters) { notice('page ' + pageNumber + ' exceeds the 500,000-character extraction limit; no partial page was added.'); file.status = 'partial'; return false; }
+      if (text.includes('\0')) { notice('page ' + pageNumber + ' contains unresolved null characters; no musical text was added.'); file.status = 'partial'; return false; }
       totalCharacters += text.length;
       pages.push({ sourceName, originalName: name, sha256: digest, pageNumber, text, method });
       file.studyActivityHints = [...new Set([...file.studyActivityHints, ...studyActivityHints(text)])];
       file.extractedPages++; file.method = file.method && file.method !== method ? 'mixed' : method;
       if (file.status !== 'partial') file.status = 'extracted';
+      return true;
     }
     function appendStudyContext(text, method, nativeText='', ocrText='', reading=null){
       if(typeof text!=='string'||!text.trim()){notice('page 1 context was empty; no later study declarations were inferred. Original retained.');file.status='partial';return {stored:false,contextText:'',declarationConflicts:[]};}
@@ -438,8 +440,8 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
         await entry.ready; if (entry.error) throw entry.error;
         const text = await entry.text;
         throwIfAborted(signal);
-        append(text, 1, 'ocr');
-        notice('OCR is an unconfirmed draft; check swaras, octave marks and rhythm against the original image.');
+        // The draft notice is emitted only when OCR text was stored; an image with no usable text gets only the no-text notice.
+        if (append(text, 1, 'ocr')) notice('OCR is an unconfirmed draft; check swaras, octave marks and rhythm against the original image.');
       } else {
         entry = entry ?? startCommitEntry(index, kind, blob.size);
         await entry.ready; if (entry.error) throw entry.error;
@@ -468,8 +470,12 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
                   if (typeof recognized !== 'string' || !recognized.trim()) {
                     const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
                     if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
-                    if (nativeText&&!contextUsed&&!contextCandidate) append(nativeText, index, 'nativeText');
-                    notice(contextUsed?'page 1: rendered-page OCR found no text. Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
+                    // A page with no readable native or OCR text gets only the no-readable-text notice; the OCR-found-no-text line is not emitted for it.
+                    const noReadablePage=!contextUsed&&!contextCandidate&&!nativeText.trim();
+                    if (nativeText&&!contextUsed&&!contextCandidate&&!noReadablePage) append(nativeText, index, 'nativeText');
+                    if (noReadablePage) notice('page ' + index + ' has no readable text. Original retained.');
+                    else notice(contextUsed?'page 1: rendered-page OCR found no text. Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.');
+                    file.status = 'partial';
                   } else {
                     const reading = selectPDFReading(nativeText, recognized, index > 1 ? pageOneContextText : '');
                     let rawReadingRetained=false;
@@ -497,8 +503,11 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
                   const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',pdfDocument.numPages);
                   const contextResult=contextCandidate&&nativeText?appendStudyContext(nativeText,'nativeText',nativeText,''):null,contextUsed=Boolean(contextResult?.stored);
                   if(contextUsed&&index===1)pageOneContextText=contextResult.contextText;
-                  if (nativeText&&!contextUsed&&!contextCandidate) append(nativeText, index, 'nativeText');
-                  notice(contextUsed?'page 1: rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
+                  // A page with no readable native text gets only the no-readable-text notice; the OCR-failed line is not emitted for it.
+                  const noReadablePage=!contextUsed&&!contextCandidate&&!nativeText.trim();
+                  if (nativeText&&!contextUsed&&!contextCandidate&&!noReadablePage) append(nativeText, index, 'nativeText');
+                  if (noReadablePage) notice('page ' + index + ' has no readable text. Original retained.');
+                  else notice(contextUsed?'page 1: rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
                 }
               } else if (nativeText) {
                 const contextCandidate=index===1&&isPageOneStudyContextCandidate(name,nativeText,'',pdfDocument.numPages);

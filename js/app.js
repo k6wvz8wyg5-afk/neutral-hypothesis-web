@@ -12,7 +12,7 @@ import { readNotesBundle, retainUneditedNoteText, unkeptAttachments, NOTE_LIMIT_
 import { createNoteImportSession, noteProgressText, noteFailure, noteErrorMarkup, DRAFT_CONFLICT_MESSAGE } from './notes-read.js';
 import { formatBytes } from './zip.js';
 import { splitRagaIssues, plainIssueText, ragaSuggestionFromLines, NO_RAGA_PLAIN, withoutRagaMissingIssues } from './raga-status.js';
-import { groupIssues, headerText } from './issue-groups.js';
+import { groupIssues, headerText, bulletPlan } from './issue-groups.js';
 import { decodeSharedPDF, MAX_SHARED_PDF_TEXT } from './shared-pdf.js';
 import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discardEmptyCapture } from './recorder.js';
 
@@ -201,9 +201,10 @@ function issueBlock(issues, heading = 'Check before relying on these drafts', op
   if (!grouped.actions.length) return notes;
   const rawText = item => (typeof item === 'string' ? item : JSON.stringify(item)).replace('use an underscore hold in the reviewed reading.', 'use an explicit duration such as S:2 in the reviewed reading.');
   const actionItems = grouped.actions.map(group => {
-    const text = esc(rawText(group.text));
-    if (group.verbatim) return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="1">${text}</li>`;
-    return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${text}<details class="issue-raw"><summary>Show details (${group.count})</summary><div class="issue-raw-items">${group.items.map(item => `<p>${esc(rawText(item))}</p>`).join('')}</div></details></li>`;
+    // A single line is shown verbatim as its own bullet (no rewritten wording, no disclosure). Grouped lines keep the category action text, with every line in "Show details".
+    const plan = bulletPlan(group);
+    if (!plan.details) return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${esc(rawText(plan.text))}</li>`;
+    return `<li class="issue-action" data-issue-kind="${esc(group.kind)}" data-issue-count="${group.count}">${esc(rawText(group.text))}<details class="issue-raw"><summary>Show details (${group.count})</summary><div class="issue-raw-items">${group.items.map(item => `<p>${esc(rawText(item))}</p>`).join('')}</div></details></li>`;
   }).join('');
   return `<details class="issues"${open ? ' open' : ''}><summary>${esc(headerText(grouped))}</summary><ul>${actionItems}</ul></details>${notes}`;
 }

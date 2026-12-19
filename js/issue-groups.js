@@ -90,6 +90,9 @@ const ROW_TEMPLATES = [
   },
 ];
 
+// One action for every "choose the raga" message (both templates below carry this text).
+const RAGA_CHOICE_TEXT = 'The raga is not chosen or resolved. Choose the raga in the practice settings, or declare it in the source and prepare again, before using raga-dependent exercises and studies. Explicit numbered swaras can still play as nominal pitches only.';
+
 // Messages that are not row messages ("name, line N: ..."). Each entry maps a generated string to an action.
 // `file` is the capture-group index of the source or activity name (null when the message has no name).
 // Phrases checked by browser_qa.mjs (for example "outside the selected range", "song-bound practice identified ...
@@ -106,7 +109,7 @@ const OTHER_TEMPLATES = [
   },
   {
     key: 'corrected-reading', re: /^Corrected reading is active\. Original PDF declaration studies were not re-added/, file: null,
-    text: () => 'The corrected reading is active, and the original PDF declaration studies were not added again. Put any study you need as explicit notation in the corrected reading, or open the original PDF and read it again.',
+    text: () => 'Corrected reading is active. The original PDF declaration studies were not added again. Put any study you need as explicit notation in the corrected reading, or open the original PDF and read it again.',
   },
   {
     key: 'nominal-catalog-override', re: /^Your selected nominal catalog profile is used for this draft;/, file: null,
@@ -142,7 +145,7 @@ const OTHER_TEMPLATES = [
   },
   {
     key: 'no-playable-song-reading', re: /^No playable song notation was prepared from this reading\./, file: null,
-    text: () => 'No playable song notation was prepared from this reading. Add the notation as explicit text in the note if you need it to play; the original attachments remain available for reference.',
+    text: () => 'No playable song notation was prepared from this reading. Add the notation as explicit text in the note if you need it to play; the original attachments remain available for reference. Lyrics and audio were not converted into melody notes.',
   },
   {
     key: 'no-playable-source-song', re: /^No playable source song notation is recorded\./, file: null,
@@ -169,8 +172,8 @@ const OTHER_TEMPLATES = [
     text: () => 'No phrase context matched, so the notes play plain. Check the phrase markings in the source if you need the expression.',
   },
   {
-    key: 'raga-unresolved', re: /^Raga unresolved\. Explicit numbered swaras can play/, file: null,
-    text: () => 'The raga is unresolved. Explicit numbered swaras play as nominal pitches only; generic variants, varisais and missing-section studies need a resolved raga. Choose the raga in the practice settings.',
+    key: 'raga-choice', re: /^Raga unresolved\. Explicit numbered swaras can play/, file: null,
+    text: () => RAGA_CHOICE_TEXT,
   },
   {
     key: 'raga-name-blank', re: /^The imported raga name is blank\./, file: null,
@@ -241,13 +244,13 @@ const OTHER_TEMPLATES = [
     text: () => 'The source tala is unresolved or conflicting, so the selected count is used. Check the count against the source before relying on the pulses.',
   },
   {
-    key: 'activity-extraction-unresolved', re: /^(song|alapana|kalpanaSwara): imported source extraction is unresolved;/, file: 1,
-    text: (file) => `${file}: the imported source extraction is unresolved, so no generated substitute was added. Open the original attachment and add this material as explicit notation in the note to use it.`,
+    key: 'activity-extraction-unresolved', re: /^(song|alapana|kalpanaSwara): imported source extraction is unresolved;/, file: null,
+    text: (_file, _m, items) => `${[...new Set(items.map(item => /^(song|alapana|kalpanaSwara):/.exec(item)[1]))].join(', ')}: the imported source extraction is unresolved, so no generated substitute was added. Open the original attachments and add this material as explicit notation in the note to use it.`,
   },
   {
-    key: 'source-derived-drafts', re: /^(song|alapana|kalpanaSwara): (\d+) source-derived drafts? (?:is|are) available/, file: 1,
-    text: (file, m) => {
-      const count = Number(m[2]);
+    key: 'source-derived-drafts', perName: true, re: /^(song|alapana|kalpanaSwara): (\d+) source-derived drafts? (?:is|are) available/, file: 1,
+    text: (file, m, items) => {
+      const count = items.reduce((sum, item) => sum + Number((/: (\d+) source-derived/.exec(item) ?? [0, 0])[1]), 0);
       return `${file}: ${count} source-derived ${count === 1 ? 'draft is' : 'drafts are'} available, but the reading is not fully confirmed. These drafts are provisional; no generated substitute was added. Compare each one with the original source before relying on it.`;
     },
   },
@@ -266,8 +269,8 @@ const OTHER_TEMPLATES = [
     text: (file) => `${file}: the source credit is blank. The file identity and clock are unchanged; add the credit in the source if you want it listed.`,
   },
   {
-    key: 'source-study-raga-unresolved', re: /^Resolve the source raga before reading its declared study notation\./, file: null,
-    text: () => 'The source raga must be chosen before its declared study notation can be read. Choose or declare the raga, then prepare again.',
+    key: 'raga-choice', re: /^Resolve the source raga before reading its declared study notation\./, file: null,
+    text: () => RAGA_CHOICE_TEXT,
   },
   {
     key: 'profile-validation-failed', re: /(?:^|: )(?:Jaganmohini )?[Pp]rofile validation failed/, file: null,
@@ -339,11 +342,11 @@ const OTHER_TEMPLATES = [
   },
   {
     key: 'page-over-char-limit', re: /^(.*?): page (\d+) exceeds the 500,000-character extraction limit;/, file: 1,
-    text: (file, m) => `${file}: page ${m[2]} is longer than the 500,000-character extraction limit, so no partial text was added. Add that page’s notation as text in the note to use it.`,
+    text: (file) => `${file}: a page is longer than the 500,000-character extraction limit, so no partial text was added. Add that page’s notation as text in the note to use it.`,
   },
   {
     key: 'page-null-characters', re: /^(.*?): page (\d+) contains unresolved null characters;/, file: 1,
-    text: (file, m) => `${file}: page ${m[2]} contains unreadable null characters, so no musical text was added. Add that page’s notation as text in the note to use it.`,
+    text: (file) => `${file}: a page contains unreadable null characters, so no musical text was added. Add that page’s notation as text in the note to use it.`,
   },
   {
     key: 'pdf-context-empty', re: /^(.*?): page 1 context was empty;/, file: 1,
@@ -378,7 +381,7 @@ const OTHER_TEMPLATES = [
     text: (file) => `${file}: both text readings are longer than the 500,000-character limit, so no partial reading was stored. Add the notation as text in the note.`,
   },
   {
-    key: 'native-path-octaves', re: /^(.*?): (ascending|descending) path octaves were not saved\./, file: 1,
+    key: 'native-path-octaves', sub: m => m[2], re: /^(.*?): (ascending|descending) path octaves were not saved\./, file: 1,
     text: (file, m) => `${file}: the native ${m[2]} path octaves were not saved, so the original profile is kept. Check the register of varisais from this path before using them.`,
   },
   {
@@ -446,12 +449,12 @@ const OTHER_TEMPLATES = [
     text: (file) => `${file}: browser playback is unavailable for this audio because no WAV copy could be made. Play the original CAF file in the native app, or import a WAV copy.`,
   },
   {
-    key: 'generated-study-unavailable', re: /^(alapana|kalpanaSwara): (.*)$/, file: 1,
-    text: (file, m) => `${file}: a generated path study could not be prepared (${m[2].replace(/\.$/, '')}). Change the practice range or the raga in the practice settings, or write this material as explicit notation in the note.`,
+    key: 'generated-study-unavailable', perName: true, re: /^(alapana|kalpanaSwara): (.*)$/, file: 1,
+    text: (file, m, items) => `${file}: a generated path study could not be prepared${items.length === 1 ? ` (${m[2].replace(/\.$/, '')})` : ''}. Change the practice range or the raga in the practice settings, or write this material as explicit notation in the note.`,
   },
   {
-    key: 'varisai-option-unavailable', re: /^(Ascending \/ descending|Sarali-style|Jantai-style|Dhattu-style|Upper register|Lower register|Alankara-style): (.*)$/, file: 1,
-    text: (file, m) => `${file} exercise could not be generated for this raga and range (${m[2].replace(/\.$/, '')}). Change the raga or the practice range, or write the exercise as explicit notation in the note.`,
+    key: 'varisai-option-unavailable', perName: true, re: /^(Ascending \/ descending|Sarali-style|Jantai-style|Dhattu-style|Upper register|Lower register|Alankara-style): (.*)$/, file: 1,
+    text: (file, m, items) => `${file}${items.length === 1 ? ' exercise' : ''} could not be generated for this raga and range${items.length === 1 ? ` (${m[2].replace(/\.$/, '')})` : ''}. Change the raga or the practice range, or write the exercise as explicit notation in the note.`,
   },
   {
     key: 'attachment-format', re: /^(.*?): original retained; this attachment format is not read as notation\./, file: 1,
@@ -463,15 +466,15 @@ const OTHER_TEMPLATES = [
   },
   {
     key: 'page-over-extraction-limit', re: /^(.*?): page (\d+) exceeds the 500,000-character extraction limit;/, file: 1,
-    text: (file, m) => `${file}: page ${m[2]} has more text than the 500,000-character limit, so it was not added. Split the file into smaller parts and prepare each part, or add this page’s notation as text in the note.`,
+    text: (file) => `${file}: a page has more text than the 500,000-character limit, so it was not added. Split the file into smaller parts and prepare each part, or add that page’s notation as text in the note.`,
   },
   {
     key: 'page-null-characters', re: /^(.*?): page (\d+) contains unresolved null characters;/, file: 1,
-    text: (file, m) => `${file}: page ${m[2]} contains characters the reader could not decode, so no text was taken from it. Open that page in the original and copy its notation into the note as text.`,
+    text: (file) => `${file}: a page contains characters the reader could not decode, so no text was taken from it. Open that page in the original and copy its notation into the note as text.`,
   },
   {
     key: 'batch-page-limit', re: /^(.*?): only the first (\d+) of (\d+) pages fit the 64-page batch limit\./, file: 1,
-    text: (file, m) => `${file}: only the first ${m[2]} of ${m[3]} pages were read, because one import holds at most 64 pages. Split the PDF into parts of up to 64 pages and prepare each part; the remaining pages are kept in the original.`,
+    text: (file) => `${file}: only some pages were read, because one import holds at most 64 pages. Split the PDF into parts of up to 64 pages and prepare each part; the remaining pages are kept in the original.`,
   },
   {
     key: 'page-one-study-context', re: /^(.*?): page 1 study context was unavailable;/, file: 1,
@@ -486,7 +489,7 @@ const OTHER_TEMPLATES = [
     text: () => 'An expression mark has no pitch before it, so it was not applied. The mark is kept in the source; place it after the note it applies to, or remove it.',
   },
   {
-    key: 'study-cycle-count', re: /^(?:(.*?): )?(one complete cycle-count declaration is required|declared grid cycle count is outside supported bounds)$/, file: 1,
+    key: 'study-cycle-count', sub: m => m[2].slice(0, 20), re: /^(?:(.*?): )?(one complete cycle-count declaration is required|declared grid cycle count is outside supported bounds)$/, file: 1,
     text: (file, m) => `${file ? file + ': ' : ''}${m[2] === 'one complete cycle-count declaration is required' ? 'the source study needs exactly one cycle-count declaration, such as “retain 4 complete cycles”.' : 'the declared cycle count is outside the supported range of 1 to 256.'} Write one declaration in the source and prepare again.`,
   },
   {
@@ -498,11 +501,11 @@ const OTHER_TEMPLATES = [
     text: () => 'This song could not be matched with the exercise templates, so its generated exercises are not shown. Open the song again; if it remains, restore a verified backup.',
   },
   {
-    key: 'native-web-limit', re: /^(.*?): (invalid (?:ascending|descending) path octaves\.|invalid preferred singing range\.|lesson title exceeds the web limit of 500 characters)/, file: 1,
+    key: 'native-web-limit', sub: m => (m[2].startsWith('lesson') ? 'title' : m[2].startsWith('invalid preferred') ? 'range' : 'octaves'), re: /^(.*?): (invalid (?:ascending|descending) path octaves\.|invalid preferred singing range\.|lesson title exceeds the web limit of 500 characters)/, file: 1,
     text: (file, m) => `${file}: ${m[2].startsWith('lesson title') ? 'the title is longer than the 500-character web limit' : m[2].startsWith('invalid preferred') ? 'the preferred singing range is not valid' : 'the path octaves are outside the raga’s allowed octaves'}, so this item was not restored. Correct it in the native app, make a new backup, and restore that backup.`,
   },
   {
-    key: 'category-no-generated-study', re: /^(sarali|jantai|dhattu|alankara|alapana|kalpanaSwara|ascendingDescending|song|upperRegister|lowerRegister): (.*)$/, file: 1,
+    key: 'category-no-generated-study', perName: true, re: /^(sarali|jantai|dhattu|alankara|alapana|kalpanaSwara|ascendingDescending|song|upperRegister|lowerRegister): (.*)$/, file: 1,
     text: (file) => `${file}: no generated study fits the selected range, so none was made for this activity. Widen the range in the practice settings, or use the explicit notation in the reading.`,
   },
 ];
@@ -528,25 +531,28 @@ function pageList(pages) {
 // Returns { kind, file, key, template?, page?, notePart? } for a raw string, or null for the catch-all.
 function classify(text) {
   let m;
-  if ((m = OCR_PAGE.exec(text)) || (m = PDF_ORDER.exec(text))) {
+  if ((m = PDF_ORDER.exec(text))) {
+    return { kind: 'pdf-order', file: m[1], key: 'pdf-order', page: null };
+  }
+  if ((m = OCR_PAGE.exec(text))) {
     const file = m[1];
-    return { kind: 'pdf-ocr', file, key: `pdf-ocr|${file}`, page: m[2] ? Number(m[2]) : null };
+    return { kind: 'ocr-read', file, key: 'ocr-read', page: Number(m[2]) };
   }
   if ((m = NO_TEXT.exec(text)) || (m = NO_EXTRACTABLE.exec(text))) {
     const file = m[1];
-    return { kind: 'no-text', file, key: `no-text|${file}`, page: Number(m[2]) };
+    return { kind: 'no-text', file, key: 'no-text', page: Number(m[2]) };
   }
   if ((m = OCR_FAILED.exec(text))) {
     const file = m[1];
-    return { kind: 'ocr-failed', file, key: `ocr-failed|${file}`, page: Number(m[2]) };
+    return { kind: 'ocr-failed', file, key: 'ocr-failed', page: Number(m[2]) };
   }
   if ((m = IMAGE_OCR.exec(text))) {
     const file = m[1];
-    return { kind: 'image-ocr', file, key: `image-ocr|${file}` };
+    return { kind: 'ocr-read', file, key: 'ocr-read' };
   }
   if ((m = FILENAME_ACTIVITY.exec(text))) {
     const file = m[1];
-    return { kind: 'filename-activity', file, key: `filename-activity|${file}` };
+    return { kind: 'filename-activity', file, key: 'filename-activity' };
   }
   if (OUTSIDE_APP.test(text)) return { kind: 'outside-app', file: null, key: 'outside-app' };
   if ((m = IDENTICAL_TEXT.exec(text))) return { kind: 'note-identical', file: null, key: 'note-identical', names: m[1] };
@@ -555,47 +561,49 @@ function classify(text) {
     const file = pageless(m[1]);
     const message = m[3];
     const template = ROW_TEMPLATES.find(t => t.re.test(message));
-    if (template) return { kind: 'row', file, key: `row|${template.key}|${file}`, template };
+    if (template) return { kind: 'row', file, key: `row|${template.key}`, template };
     // Fallback: rows whose first sentence matches in one source group together. A leading token ("R2: ") is masked,
     // and later sentences ("D2: ...") are left to "Show details", so they do not split the group.
     const core = message.replace(/^[^:]{1,24}: /, '');
     const category = core.split(/(?<=\.)\s|;\s/)[0];
-    return { kind: 'row', file, key: `row|generic|${file}|${category}`, template: null, message: category };
+    return { kind: 'row', file, key: `row|generic|${category}`, template: null, message: category };
   }
   for (const t of OTHER_TEMPLATES) {
     if ((m = t.re.exec(text))) {
       const file = t.file ? m[t.file] : null;
-      return { kind: t.key, file, key: `${t.key}|${file ?? ''}`, template: t, args: m };
+      return { kind: t.key, file, key: t.perName ? `${t.key}|${file ?? ''}` : (t.sub ? `${t.key}|${t.sub(m)}` : t.key), template: t, args: m };
     }
   }
   return null;
 }
 
+function pagesClause(group) {
+  return group.files.length === 1 && group.pages.length ? ` (page ${pageList(group.pages)})` : '';
+}
+
 function actionText(group) {
   const n = group.items.length;
-  const file = displayName(group.file);
+  const file = group.fileLabel;
   switch (group.kind) {
-    case 'pdf-ocr': {
-      if (group.pages.length) {
-        return `${file} (${group.pages.length} ${plural(group.pages.length, 'page', 'pages')}): read by OCR and may have mistakes — open the original and compare swaras, octave marks and rhythm with the practice lines before relying on them.`;
-      }
+    case 'pdf-order':
       return `${file}: PDF text order, octave marks and rhythm may be incomplete. Text extraction is not a faithful musical transcription; open the original and compare before relying on it.`;
-    }
     case 'no-text':
-      return `${file}: ${group.pages.length} ${plural(group.pages.length, 'page', 'pages')} gave no usable text (page ${pageList(group.pages)}). The original is kept; add that page's notation as text in the note to use it.`;
+      return `${file}: ${n} ${plural(n, 'page', 'pages')} gave no usable text${pagesClause(group)}. The original is kept; add that page's notation as text in the note to use it.`;
     case 'ocr-failed':
-      return `${file}: OCR could not read ${group.pages.length} ${plural(group.pages.length, 'page', 'pages')} (page ${pageList(group.pages)}). The original is kept. If a page has no usable native text, add that page's notation as text in the note to use it.`;
-    case 'image-ocr':
-      return `${file}: the image was read by OCR and is an unconfirmed draft. Open the original image and compare swaras, octave marks and rhythm before relying on it.`;
+      return `${file}: OCR could not read ${n} ${plural(n, 'page', 'pages')}${pagesClause(group)}. The original is kept. If a page has no usable native text, add that page's notation as text in the note to use it.`;
+    case 'ocr-read':
+      return `${file}: ${n} ${plural(n, 'page or image was', 'pages or images were')} read by OCR and may have mistakes. Open the original and compare swaras, octave marks and rhythm with the practice lines before relying on ${plural(n, 'it', 'them')}.`;
     case 'filename-activity':
-      return `${file}: the activity was taken from the filename. Check the actual heading in the source.`;
+      return n === 1
+        ? `${file}: the activity was taken from the filename. Check the actual heading in the source.`
+        : `${file}: ${n} activities were taken from their filenames. Check the actual headings in the sources.`;
     case 'outside-app':
-      return 'Some original attachments are not stored in the app. On the song page, open “Original note and files”. Rows marked “Not offline · load from Files/iCloud Drive” need that file loaded from Files/iCloud Drive; rows marked “Available offline” have an “Open / save” button.';
+      return 'Some original attachments are not stored in the app. On the song page, open “Original note and files”. Rows marked “Not offline · load from Files/iCloud Drive” need that file loaded from Files/iCloud Drive; rows marked “Available offline” have an “Open / save” button. These attachments were not included in this preparation.';
     case 'row':
       if (group.templateKey) return ROW_TEMPLATES.find(t => t.key === group.templateKey).text(file, n);
       return `${file}: ${n} ${plural(n, 'line has', 'lines have')} an issue without a standard instruction (${group.message}). Open Show details and correct each named line in the reviewed reading.`;
     default:
-      if (group.template) return group.template.text(group.file, group.args, group.items);
+      if (group.template) return group.template.text(file, group.args, group.items);
       return group.items[0];
   }
 }
@@ -645,6 +653,7 @@ function fallback(list) {
   return { actions, notes: [], total: list.length };
 }
 
+// Category grouping: one action per issue kind across all files. Each action's "Show details" keeps every affected line.
 export function groupIssues(issues) {
   const list = Array.isArray(issues) ? issues : typeof issues === 'string' ? [issues] : [];
   const groups = new Map();
@@ -664,20 +673,25 @@ export function groupIssues(issues) {
     if (!groups.has(key)) {
       const kind = info ? info.kind : 'other';
       groups.set(key, {
-        key, kind, file: info?.file ?? null, pages: [], templateKey: info?.template?.key ?? null, message: info?.message ?? null,
-        template: info?.template ?? null,
-        args: info?.args ?? null, verbatim: !info, items: [],
+        key, kind, files: [], pages: [], templateKey: info?.template?.key ?? null, message: info?.message ?? null,
+        template: info?.template ?? null, args: info?.args ?? null, verbatim: !info, items: [],
       });
       order.push(key);
     }
     const group = groups.get(key);
     group.items.push(item);
+    if (info?.file) group.files.push(info.file);
     if (info?.page) group.pages.push(info.page);
   });
   const actions = order.map(key => {
     const group = groups.get(key);
+    const files = [...new Set(group.files)];
+    group.files = files;
+    group.fileLabel = files.length <= 1 ? (files[0] === undefined ? null : displayName(files[0])) : `${files.length} files`;
     group.pages = [...new Set(group.pages)].sort((a, b) => a - b);
+    group.file = files.length === 1 ? files[0] : null;
     group.count = group.items.length;
+    // Unmapped strings stay one action each with their original text; they have no category to merge under.
     group.text = group.verbatim ? otherText(group.items[0]) : actionText(group);
     return group;
   });
@@ -685,6 +699,13 @@ export function groupIssues(issues) {
   const result = { actions, notes: noteGroups, total: list.length };
   const check = verifyGrouping(list, result);
   return check.ok ? result : fallback(list);
+}
+
+// Bullet plan for one amber-box action. A single line is shown verbatim (its own raw text, no disclosure). A group of lines
+// shows the category action text, and every line stays in "Show details".
+export function bulletPlan(group) {
+  if (group.items.length === 1) return { text: group.items[0], details: false };
+  return { text: group.text, details: true };
 }
 
 // Header text for the summary line, computed from the number of actions.
