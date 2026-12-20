@@ -1,6 +1,7 @@
 import {readZip,MAX_ARCHIVE_BYTES,MAX_EXTRACTED_BYTES,formatBytes,isNoteMetadataEntry} from './zip.js';
 import {STORAGE_LIMITS} from './storage.js';
 import {decodeSourceText} from './import.js';
+import {songTitleDefault} from './music.js';
 // Note-import budget, separate from the offline-library quota (STORAGE_LIMITS.batchBytes, 256 MiB, which limits the originals kept offline).
 // zipBytes: largest picked ZIP file (512 MiB). extractedBytes: largest total of the entries kept from it (512 MiB). Ignored Finder metadata (isNoteMetadataEntry in zip.js) is not budgeted; an orphan ._ file is budgeted only when admitted, and parseNoteEntries leaves it out of the note's files when it has the AppleDouble magic; an over-limit one is skipped and listed. The entry-count limit (2000 directory entries) counts every entry, metadata included.
 // Per-file limit: STORAGE_LIMITS.fileBytes (96 MiB). An attachment over it, one whose compressed data is bloated for its declared size, or one that does not fit the remaining extractedBytes budget,
@@ -131,7 +132,7 @@ export async function parseNoteEntries(entries,options={}){
     file.sourceRelativePath=entry.name;file.originalNames=[...new Set([name,original,entry.name])];return file;
   });
   const skippedAttachments=skipped.map(s=>({name:displayName(attachmentName(s.name.split('/').pop(),labels.get(s.name))),sizeBytes:s.size,reason:s.reason}));
-  const title=markdown.name.split('/').pop().replace(/\.md$/i,'');
+  const title=songTitleDefault(markdown.name.split('/').pop().replace(/\.md$/i,''),originalText);
   return {title,originalText,files,skippedAttachments,summary:{fileCount:files.length,attachmentCount:files.length-1,mediaBytes:total,referencedAttachments:references.length,skippedCount:skippedAttachments.length},sourceMarkdownPath:markdown.name,excludedMetadata,issues:excludedMetadata.length?['Recognized OS metadata excluded from the offline file list (retained in your original ZIP): '+excludedMetadata.join(', ')]:[]};
 }
 // options.signal (AbortSignal) and options.onProgress are forwarded to readZip for cancellation and progress.

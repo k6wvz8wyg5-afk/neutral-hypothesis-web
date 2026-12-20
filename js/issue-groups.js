@@ -100,6 +100,11 @@ const RAGA_CHOICE_TEXT = 'The raga is not chosen or resolved. Choose the raga in
 // action text.
 const OTHER_TEMPLATES = [
   {
+    // v30: the bounded local-reader stall message from ocr.js (OCRStallError). It is an actionable device notice, not a file issue.
+    key: 'local-reading-stalled', re: /^(Local page reading (?:did not finish on this device within \d+ seconds|stopped unexpectedly on this device)\. Your files and the text already read are kept\. Retry, or untick 'Read scanned pages and images locally' to use the text you typed\.)$/, file: null,
+    text: (file, args) => args[1],
+  },
+  {
     key: 'prepared-music-draft', re: /^Prepared music is an editable draft\./, file: null,
     text: () => 'The prepared music is an editable draft. Compare its register, timing and expression with the source before relying on it.',
   },
@@ -857,6 +862,7 @@ assignCategory('text-reading', ['ocr-read', 'ocr-failed', 'pdf-order', 'no-text'
   'page-over-extraction-limit', 'page-null-characters', 'pdf-context-empty', 'pdf-context-checksum', 'pdf-context-over-limit', 'pdf-context-null-characters',
   'pdf-context-supplies-declarations', 'pdf-context-unavailable', 'page-one-study-context', 'extraction-failed', 'page-extraction-failed', 'batch-page-limit',
   'page-limit-64', 'page-ocr-reading-conflict']);
+assignCategory('text-reading', ['local-reading-stalled']);
 assignCategory('source-lines', ['row', 'filename-activity', 'source-rows-over-256', 'practice-tempo-override', 'source-tempos-conflict', 'source-tala-unresolved']);
 assignCategory('drafts-provenance', ['prepared-music-draft', 'nominal-pitch-anchors', 'corrected-reading', 'movement-experimental', 'free-time-alapana', 'source-derived-drafts',
   'no-eligible-phrase-context', 'expression-without-pitch', 'equivalent-documents', 'rows-separate-clocks', 'imported-page-label', 'logical-source-credit',

@@ -28,3 +28,9 @@ body>p:last-child{margin-bottom:calc(max(140px, var(--transport-h) + 28px) + env
 /* v27 toast placement (2026-12-19): while a toast is visible, app.js sets --toast-clear to the space the dock occupies, so a page scrolled to its end keeps content above it. Later rules win over the earlier .shell padding. */
 .shell{padding-bottom:calc(max(110px, var(--transport-h) + 28px, var(--toast-clear, 0px)) + env(safe-area-inset-bottom))}
 @media(max-width:500px){.shell{padding-bottom:calc(max(115px, var(--transport-h) + 28px, var(--toast-clear, 0px)) + env(safe-area-inset-bottom))}}
+
+/* v30 (2026-12-20): checkbox options are block rows (checkbox, then its wrapped label text) on a 390px viewport; source-file rows keep their own layout. */
+label:not(.source-file):has(> input[type="checkbox"]){display:flex;align-items:flex-start;gap:8px;width:100%;margin:10px 0;line-height:1.45;cursor:pointer}
+label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{flex:0 0 auto;width:auto;min-height:auto;margin:3px 0 0}
+/* v30: an error toast shows its whole message (no two-line clamp, no overflow clip). Toasts still never take taps (line 25). */
+.toast.error{display:block;-webkit-line-clamp:unset;overflow:visible;max-height:none;overflow-wrap:anywhere}

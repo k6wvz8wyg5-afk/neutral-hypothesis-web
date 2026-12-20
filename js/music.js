@@ -87,6 +87,38 @@ export function stripFootnoteMarkers(text) {
   const cleaned = text.replace(FOOTNOTE_MARKER_PATTERN, (match, before, after) => { removed = true; return before || after ? ' ' : ''; });
   return removed ? cleaned.trim() : text;
 }
+// Reading version recorded with each saved reading. Bump when the reader, parser or footnote/notation normalization changes.
+export const READING_PARSER_VERSION = 'zipux-v30-2026-12-20';
+// Lines that are scale/metadata, attachment or image-embed text, notation rows, or section headings: never a default title.
+function isNonTitleLine(line, { filename = false } = {}) {
+  const text = String(line).trim();
+  if (!text) return true;
+  if (/!?\[\[[^\]]*\]\]/.test(text) || /\(Attachments\//i.test(text)) return true;
+  if (/^imported (?:file|page):/i.test(text)) return true;
+  if (/^(?:[-_*]\s*){3,}$/.test(text)) return true;
+  const parsed = field(text);
+  if (parsed && (metadataKeys.has(parsed.key) || ragaKeys.has(parsed.key) || melaKeys.has(parsed.key) || ascentKeys.has(parsed.key) || descentKeys.has(parsed.key))) return true;
+  if (!filename && heading(text)) return true;
+  return looksLikeNotation(text);
+}
+// Default song title. A file name that is itself metadata or notation (for example an ārohaṇa line exported as the note title)
+// is replaced by the real title line: the plain line directly before the first Ragam/Talam declaration, else the first plain line.
+// Returns the file title unchanged when it is already a plain title or no plain line exists.
+export function songTitleDefault(fileTitle, sourceText) {
+  const name = String(fileTitle ?? '');
+  if (!isNonTitleLine(name, { filename: true })) return name;
+  const lines = sourceLines(stripFootnoteMarkers(String(sourceText ?? ''))).map(line => line.trim().replace(/^#+\s*/, '').trim());
+  const declaration = lines.findIndex(line => { const parsed = field(line); return Boolean(parsed && (ragaKeys.has(parsed.key) || ['tala', 'talam'].includes(parsed.key))); });
+  if (declaration > 0) {
+    for (let i = declaration - 1; i >= 0; i--) {
+      if (!lines[i]) continue;
+      if (!isNonTitleLine(lines[i])) return lines[i].slice(0, 500);
+      break;
+    }
+  }
+  const first = lines.find(line => !isNonTitleLine(line));
+  return first ? first.slice(0, 500) : 'Untitled note';
+}
 export function sourceLines(sourceText) {
   return String(sourceText ?? '').split(/\r\n?|\n|\u2028|\u2029/);
 }
@@ -207,6 +239,18 @@ export function generatedStudyIssue(phrase, profile, repeatCount = 1) {
     if (jagan && repeatCount > 1 && first && previous && ascendingRiMove(previous, first)) throw new Error(issue);
     return null;
   } catch (error) { return error.message; }
+}
+// Canonical notation text shared by the tokenizer, the unsupported-notation check and therefore the path validator.
+// Footnote markers are removed, subscript digits become ASCII digits, and a Sa with a dot above (Ṡ, precomposed or
+// S + U+0307 in either Unicode form) is the upper-register Sa written S'. Other combining marks are left for the checks.
+export function canonicalNotationText(text) {
+  if (typeof text !== 'string') return text;
+  const cleaned = stripFootnoteMarkers(text).normalize('NFD').replace(/S[\u0307\u02D9]/g, "S'").replace(/[\u2080-\u2089]/g, d => String(d.charCodeAt(0) - 0x2080));
+  return cleaned.normalize('NFC');
+}
+// Raga path declarations (ārohaṇa/avarohaṇa) accept the canonical Ṡ and subscript forms; general notation rows do not.
+export function pathTokens(text) {
+  return notationTokens(canonicalNotationText(String(text)));
 }
 export function notationTokens(text) {
   return String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean).flatMap(token => {
@@ -354,7 +398,7 @@ function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
   if (up.length || down.length) {
     if (!up.length || !down.length) { issues.push('Both ascending and descending paths are needed; none was guessed.'); return null; }
     function path(value, ascending) {
-      const tokens = notationTokens(value); if (tokens.length > 256) return null;
+      const tokens = pathTokens(value); if (tokens.length > 256) return null;
       let normalized = tokens.map((t, i) => {
         if (t === 'S' && nominal && (i === 0 || i === tokens.length - 1)) return (ascending ? i === tokens.length - 1 : i === 0) ? "S'" : 'S';
         return t;
@@ -487,6 +531,20 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
   const physicalDocumentKey = () => 'Imported file ' + JSON.stringify([currentPhysicalSource, currentLogicalSource]);
   const physicalDocumentTitle = () => currentPhysicalSource + (currentLogicalSource ? ' · ' + currentLogicalSource : '');
   const physicalSourceCredit = () => currentPhysicalSource + (currentImportedPage === null ? '' : ' · page ' + currentImportedPage) + (currentLogicalSource ? ' | Source: ' + currentLogicalSource : '');
+  // True when a later line in the same source block (up to the next file wrapper or source credit) is a section heading.
+  const fileHasContentHeading = (start, file) => {
+    for (let j = start + 1; j < lines.length; j++) {
+      const text = lines[j].trim();
+      // A repeated wrapper for the same physical file or document is a later page of it, not a new file: keep scanning. Any other wrapper ends the block.
+      if (/^(?:imported file|source|document|file)\s*[:：]/i.test(text)) {
+        const wrapped = (field(text)?.value ?? '').replace(/\s*(?:\(page\s+\d+\)|·\s*page\s+\d+)\s*$/i, '');
+        if (wrapped === file) continue;
+        break;
+      }
+      if (text && !/^imported page:/i.test(text) && heading(text)) return true;
+    }
+    return false;
+  };
   for (let index = 0; index < lines.length; index++) {
     let line = lines[index].trim(); if (!line) continue;
     // Plain Notes/Markdown dividers carry no pitches; retain them in original text
@@ -499,8 +557,10 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
       if (f.value !== currentPhysicalSource) {
         currentPhysicalSource = f.value; currentLogicalSource = null; currentImportedPage = null;
         currentBPM = originalBPM; unclassified = false;
-        activity = /alapana/i.test(currentPhysicalSource) ? 'alapana' : /kalpana/i.test(currentPhysicalSource) ? 'kalpanaSwara' : 'song';
-        section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = activity !== 'song';
+        // Content headings in this file win over the filename; the filename is a weak fallback only when the file has none.
+        const contentHeading = fileHasContentHeading(index, currentPhysicalSource);
+        activity = contentHeading ? 'song' : /alapana/i.test(currentPhysicalSource) ? 'alapana' : /kalpana/i.test(currentPhysicalSource) ? 'kalpanaSwara' : 'song';
+        section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = !contentHeading && activity !== 'song';
         document = physicalDocumentKey(); source = physicalSourceCredit();
       }
       // Repeated wrappers on later pages are the same physical file. Do not reset
@@ -527,7 +587,8 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
       source = f.value; const nextDocument = source.replace(/\s*(?:\(page\s+\d+\)|·\s*page\s+\d+)\s*$/i, ''); hasSourceHeader = true;
       if (nextDocument !== document) {
         document = nextDocument; currentBPM = originalBPM; unclassified = false;
-        activity = /alapana/i.test(document) ? 'alapana' : /kalpana/i.test(document) ? 'kalpanaSwara' : 'song'; section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = activity !== 'song';
+        const contentHeading = fileHasContentHeading(index, document);
+        activity = contentHeading ? 'song' : /alapana/i.test(document) ? 'alapana' : /kalpana/i.test(document) ? 'kalpanaSwara' : 'song'; section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = !contentHeading && activity !== 'song';
       }
       continue;
     }

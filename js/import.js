@@ -1,7 +1,7 @@
 /* Local extraction only; source files are retained separately from this draft reading. */
 import { isReservedImportMetadataLine, sourceLines } from './music.js';
 import { declaredStudyConventions } from './source-studies.js';
-import { ocrPoolSize } from './ocr.js';
+import { ocrPoolSize, constrainedDevice } from './ocr.js';
 
 export const EXTRACTION_LIMITS = Object.freeze({ files: 20, pages: 64, fileBytes: 16 * 1024 * 1024, batchBytes: 32 * 1024 * 1024, characters: 500_000 });
 
@@ -118,12 +118,19 @@ function splitFragmentCount(text, context=readingContext(text)){
   return count+row.trim().split(/\s+/).filter(t=>/^(?:[123₁₂₃]|['′.])$/.test(t)||t==='^'&&context.upper||t==='_'&&context.lower).length;
  },0);
 }
+// Song is marked unread on a conflicting page only when the page does not identify itself as alapana or kalpana study material.
+// A page with no such identification keeps the full set (conservative). Alapana and kalpana flags are kept in both cases.
+function pageUnresolvedActivities(...texts){
+  const source=texts.filter(value=>typeof value==='string').join('\n');
+  const songMarker=/^\s*(?:#\s*)?(?:song|notation|pallavi|anupallavi|charanam|chitta\s*swaram?s?|muktayi|ettugada)(?=$|\s|\d|\(|:)/im.test(source);
+  return studyActivityHints(source).length&&!songMarker?['alapana','kalpanaSwara']:['song','alapana','kalpanaSwara'];
+}
 export function selectPDFReading(nativeText, recognized, inheritedNative = '') {
   const rawReadings = { nativeText, ocrText: recognized };
   if (!nativeText.trim()) {
     // OCR-only page: conflicting declarations still block, with or without a page-1 context.
     const ocrOnly = mergeContexts(readingContext(recognized), inheritedNative ? readingContext(inheritedNative) : null);
-    if (ocrOnly.conflicts.length) return { text: '', method: 'unresolved', ambiguous: true, rawReadings, unresolvedActivities: ['song','alapana','kalpanaSwara'], reason: 'Conflicting source-study conventions were declared in the OCR reading. Both raw readings are retained; correct the reading before relying on the study.' };
+    if (ocrOnly.conflicts.length) return { text: '', method: 'unresolved', ambiguous: true, rawReadings, unresolvedActivities: pageUnresolvedActivities(recognized, inheritedNative), reason: 'Conflicting source-study conventions were declared in the OCR reading. Both raw readings are retained; correct the reading before relying on the study.' };
     return { text: recognized, method: 'ocr', ambiguous: false, rawReadings };
   }
   const inheritedCtx=inheritedNative?readingContext(inheritedNative):null;
@@ -136,7 +143,7 @@ export function selectPDFReading(nativeText, recognized, inheritedNative = '') {
   if(changedConventions){
     const reason='OCR omitted or changed locally declared source-study conventions. Both raw readings are retained; correct the reading before relying on the study.';
     if(nativeCount>0&&!nativeContext.conflicts.length&&!ocrNotation.conflicts.length)return {text:nativeText,method:'nativeText',ambiguous:false,partial:true,rawReadings,selectionReason:reason};
-    return {text:'',method:'unresolved',ambiguous:true,rawReadings,unresolvedActivities:['song','alapana','kalpanaSwara'],reason};
+    return {text:'',method:'unresolved',ambiguous:true,rawReadings,unresolvedActivities:pageUnresolvedActivities(nativeText,recognized),reason};
   }
   const nativeNotes=pitchSequence(nativeText,nativeNotation).split('|').filter(Boolean),ocrNotes=pitchSequence(recognized,ocrNotation).split('|').filter(Boolean);
   let kept=0;for(const candidate of ocrNotes){const wanted=nativeNotes[kept];if(!wanted)break;const a=wanted.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.^_]*)(?::([0-9]+(?:\/[0-9]+)?))?$/),b=candidate.match(/^(\.?[SRGMPDN])([123₁₂₃]?)(['′.^_]*)(?::([0-9]+(?:\/[0-9]+)?))?$/);if(a&&b&&a[1]===b[1]&&(!a[2]||a[2]===b[2])&&a[3]===b[3]&&(!a[4]||a[4]===b[4]))kept++;}
@@ -216,9 +223,7 @@ const MAX_PAGE_LANES = 4;
 // Files are prepared ahead of the commit loop in up to this many lanes: iPhone/iPad and Safari-family browsers use 2, others 3.
 // The OCR pool in ocr.js still caps OCR workers; page reads are also gated to the pool size.
 export function preparationFileLanes(environment = globalThis.navigator) {
-  const agent = String(environment?.userAgent ?? '');
-  const constrained = /iPhone|iPad|iPod/.test(agent) || (/Safari\//.test(agent) && !/Chrome|Chromium|Android|Edg\//.test(agent));
-  return constrained ? 2 : 3;
+  return constrainedDevice(environment) ? 2 : 3;
 }
 // A counting gate for page reads. Its size follows the OCR pool, so page renders in flight never exceed the pool.
 function slotGate(size) {
@@ -274,6 +279,9 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
   const pageGate = slotGate(Math.max(1, concurrency ?? (typeof ocr === 'function' ? ocrPoolSize() : 2)));
   const laneCount = Math.max(1, Math.min(fileLanes ?? preparationFileLanes(), inputs.length));
   const entries = new Array(inputs.length).fill(null);
+  // A stalled or failed local reader is reported once per preparation; the native text and pages already read are kept.
+  let stallRecorded = false;
+  function recordStall(message) { if (!stallRecorded) { stallRecorded = true; issues.push(message); } }
 
   // Bytes are reserved for prefetched files only; a later commit re-checks the batch limit against committed bytes.
   function planFile(index) {
@@ -341,9 +349,9 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
       let page = null, nativeText = '', pageError = null, recognized, ocrError = null, ocrSkipped = false;
       try { page = await pdfDocument.getPage(index); nativeText = pdfItemsText((await page.getTextContent()).items); }
       catch (error) { pageError = error; }
-      // Page 1 keeps OCR because its study-context declarations may come from the rendered page; later pages with a valid native notation layer skip it.
+      // A native text layer that already parses as sufficient notation (any page, including page 1) is the reading; no OCR runs and no worker is started.
       if (!pageError && typeof ocr === 'function') {
-        if (index > 1 && nativeIsSufficientNotationReading(nativeText)) ocrSkipped = true;
+        if (nativeIsSufficientNotationReading(nativeText)) ocrSkipped = true;
         else try { recognized = await ocr(await pageImage(page), { sourceName: entry.sourceName, pageNumber: index, signal }); }
         catch (error) { ocrError = error; }
       }
@@ -469,7 +477,7 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
             try {
               if (pageError) throw pageError;
               file.studyActivityHints=[...new Set([...file.studyActivityHints,...studyActivityHints(name,nativeText)])];
-              if (typeof ocr === 'function') {
+              if (typeof ocr === 'function' && !ocrSkipped) {
                 try {
                   if (ocrError) throw ocrError;
                   throwIfAborted(signal);
@@ -516,7 +524,8 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
                   // A page with no readable native text gets only the no-readable-text notice; the OCR-failed line is not emitted for it.
                   const noReadablePage=!contextUsed&&!contextCandidate&&!nativeText.trim();
                   if (nativeText&&!contextUsed&&!contextCandidate&&!noReadablePage) append(nativeText, index, 'nativeText');
-                  if (noReadablePage) notice('page ' + index + ' has no readable text. Original retained.');
+                  if (error?.name === 'OCRStallError') recordStall(error.message);
+                  else if (noReadablePage) notice('page ' + index + ' has no readable text. Original retained.');
                   else notice(contextUsed?'page 1: rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR failed (' + (error.message || 'unreadable page image') + '). Native text retained if present; image/vector notation may be missing.'); file.status = 'partial';
                 }
               } else if (nativeText) {
@@ -543,7 +552,9 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
       }
     } catch (error) {
       throwIfAborted(signal);
-      notice('extraction failed (' + (error.message || 'unsupported encoding or source') + '). Original retained.'); file.status = file.extractedPages ? 'partial' : 'failed';
+      if (error?.name === 'OCRStallError') recordStall(error.message);
+      else notice('extraction failed (' + (error.message || 'unsupported encoding or source') + '). Original retained.');
+      file.status = file.extractedPages ? 'partial' : 'failed';
     }
     } finally {
       await releaseEntry(entry);

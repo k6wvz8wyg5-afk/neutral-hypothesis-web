@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "9a418612bb431046",
-  "totalBytes": 32155565,
+  "version": "f0c4d64fa4d51c6d",
+  "totalBytes": 32170618,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -70,8 +70,8 @@
     },
     {
       "url": "assets/ragas.json",
-      "bytes": 87850,
-      "sha256": "4214827accbcd1680bb115ed3cc93b861e8ea8aad476e8798ed7dce46d6d6eb2"
+      "bytes": 88969,
+      "sha256": "08810a24619a04d40eb81ccc71cd8003ed78ce8543b9c7f7206ee116e57bef3c"
     },
     {
       "url": "favicon.ico",
@@ -85,8 +85,8 @@
     },
     {
       "url": "js/app.js",
-      "bytes": 154767,
-      "sha256": "6d5df18f1f5e64ff5fa78e8888aea8ae26d89a4fd400f0064e2b573a674d344b"
+      "bytes": 157155,
+      "sha256": "7751104bdd5f934bbaaaaa7e9adac3243897883f7b28bc2042c17e1cd25363c9"
     },
     {
       "url": "js/audio.js",
@@ -115,18 +115,18 @@
     },
     {
       "url": "js/import.js",
-      "bytes": 45083,
-      "sha256": "b09252195fdbb95f0c84bbe4f6278b1e393011d01e1b15b7098f6ad2e92779fc"
+      "bytes": 46035,
+      "sha256": "a826d39cf2b3c44519d5a5095fdc22ca7f347aa84385cec4024604928fb5758d"
     },
     {
       "url": "js/issue-groups.js",
-      "bytes": 74066,
-      "sha256": "168cc86c5639dbef76d115057d1721fcaa587e69afd0b776bc86b2d8d3f462d4"
+      "bytes": 74602,
+      "sha256": "6b0a75eef3197f8971e2b428c593e8b3efa239590d0d5736caee76db5f742b29"
     },
     {
       "url": "js/music.js",
-      "bytes": 62864,
-      "sha256": "6504d3db8945798220333408b4f5a8c66c21c0dc6459090ca82bd7abf55855f4"
+      "bytes": 66936,
+      "sha256": "afcfede84a4fd0cc351c55f2f024e963467769c956477881163eb798e0323816"
     },
     {
       "url": "js/native-backup.js",
@@ -135,8 +135,8 @@
     },
     {
       "url": "js/notes-bundle.js",
-      "bytes": 17148,
-      "sha256": "7f3bf413cc2e8f722019d8c03e6cff3aeaaf4b32c034ed60ebbc9bb81f566896"
+      "bytes": 17224,
+      "sha256": "fea3420230007aea480fcaf3f29f500001978e51a73db452533a3db881a04b61"
     },
     {
       "url": "js/notes-read.js",
@@ -145,8 +145,8 @@
     },
     {
       "url": "js/ocr.js",
-      "bytes": 9830,
-      "sha256": "d468a4d0f71849f0527481932925df15e788854cac8c65c1a9268202391bec39"
+      "bytes": 15054,
+      "sha256": "743dd396230e74f754bbe2d8eb6591746018977f3a662a4f2756742fea2e7888"
     },
     {
       "url": "js/raga-status.js",
@@ -190,8 +190,8 @@
     },
     {
       "url": "styles.css",
-      "bytes": 12552,
-      "sha256": "c1e6e69b094e1730163eb33cb042a917bac19ce7cbc299365cb5edcd7a75e5c4"
+      "bytes": 13238,
+      "sha256": "3b5c7e85aece178aa0e57fc3d0f9de9d05f66ac1a06b98fd780f706ecca43bf7"
     },
     {
       "url": "sw.js",
