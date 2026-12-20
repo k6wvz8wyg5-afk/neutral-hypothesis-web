@@ -58,6 +58,12 @@ function pitchCount(line) {
   const matches = [...normalized.matchAll(notes)], remainder = normalized.replace(notes, '').replace(/~[^\s]+/g, '');
   return normalized.trim() && /^[\s|,;\-_^()/\[\]:0123456789.?′']*$/.test(remainder) ? matches.length : null;
 }
+// A native text layer that already parses as notation, with no declaration conflicts, is the page's reading; rendered-page OCR is not needed.
+function nativeIsSufficientNotationReading(text){
+  if(typeof text!=='string'||!text.trim())return false;
+  const context=readingContext(text);
+  return !context.conflicts.length&&musicalCount(text,context)>0;
+}
 function readingContext(text){
   return {...declaredStudyConventions(text),sketch:/\balapana\b/i.test(text)&&/\bunmetered\b/i.test(text)};
 }
@@ -332,14 +338,16 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
     try {
       if (signal?.aborted || entry.released) return { cancelled: true };
       count('pdfPagesRead');
-      let page = null, nativeText = '', pageError = null, recognized, ocrError = null;
+      let page = null, nativeText = '', pageError = null, recognized, ocrError = null, ocrSkipped = false;
       try { page = await pdfDocument.getPage(index); nativeText = pdfItemsText((await page.getTextContent()).items); }
       catch (error) { pageError = error; }
+      // Page 1 keeps OCR because its study-context declarations may come from the rendered page; later pages with a valid native notation layer skip it.
       if (!pageError && typeof ocr === 'function') {
-        try { recognized = await ocr(await pageImage(page), { sourceName: entry.sourceName, pageNumber: index, signal }); }
+        if (index > 1 && nativeIsSufficientNotationReading(nativeText)) ocrSkipped = true;
+        else try { recognized = await ocr(await pageImage(page), { sourceName: entry.sourceName, pageNumber: index, signal }); }
         catch (error) { ocrError = error; }
       }
-      return { page, nativeText, pageError, recognized, ocrError };
+      return { page, nativeText, pageError, recognized, ocrError, ocrSkipped };
     } finally { pageGate.give(); }
   }
   // Page lanes for one file. A lane may read at most `lookahead` pages beyond the last committed page; the commit loop opens the gate.
@@ -456,7 +464,7 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
             throwIfAborted(signal);
             const ready = await fetchPage(pageIndex);
             throwIfAborted(signal);
-            const { page, nativeText, pageError, recognized, ocrError } = ready;
+            const { page, nativeText, pageError, recognized, ocrError, ocrSkipped } = ready;
             const index = pageIndex;
             try {
               if (pageError) throw pageError;
@@ -474,8 +482,9 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
                     const noReadablePage=!contextUsed&&!contextCandidate&&!nativeText.trim();
                     if (nativeText&&!contextUsed&&!contextCandidate&&!noReadablePage) append(nativeText, index, 'nativeText');
                     if (noReadablePage) notice('page ' + index + ' has no readable text. Original retained.');
-                    else notice(contextUsed?'page 1: rendered-page OCR found no text. Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.');
-                    file.status = 'partial';
+                    // Native text that is present is kept, so an empty OCR result on that page is not a reading problem and is not reported as one.
+                    else if(!(nativeText.trim()&&!contextUsed&&!contextCandidate))notice(contextUsed?'page 1: rendered-page OCR found no text. Native declarations are retained as context only; check the original before relying on them.':contextCandidate?'page 1 study context was unavailable; it was not treated as playable notation.':'page ' + index + ': rendered-page OCR found no text. Native text retained if present; image/vector notation may be missing.');
+                    if (!ocrSkipped) file.status = 'partial';
                   } else {
                     const reading = selectPDFReading(nativeText, recognized, index > 1 ? pageOneContextText : '');
                     let rawReadingRetained=false;
@@ -496,7 +505,8 @@ export async function extractSources(inputs, { pdfjs, ocr, signal, concurrency, 
                     else if(contextCandidate&&!contextUsed) file.status='partial';
                     if(reading.partial){file.status='partial';if(!(contextUsed&&index===1))file.unresolvedActivities=[...new Set([...(file.unresolvedActivities??[]),'alapana','kalpanaSwara'])];}
                     if(reading.selectionReason)notice('page '+index+': '+reading.selectionReason);
-                    notice('page ' + index + ': rendered-page OCR checked. A notation-count heuristic is not proof of correct pitches, octave marks, rhythm or complete image content.');
+                    // The OCR-checked notice describes OCR output only. When the native text layer was selected, the page is not an OCR-read page and gets no such notice.
+                    if(reading.method==='ocr')notice('page ' + index + ': rendered-page OCR checked. A notation-count heuristic is not proof of correct pitches, octave marks, rhythm or complete image content.');
                   }
                 } catch (error) {
                   throwIfAborted(signal);

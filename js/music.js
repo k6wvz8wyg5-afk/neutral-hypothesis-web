@@ -109,7 +109,8 @@ export function normalizedSettings(value = {}) {
 }
 export function findProfile(name, catalog = []) {
   if (!String(name ?? '').trim()) return null;
-  const text = String(name).trim();
+  // NFKC folds full-width and other compatibility digits (e.g. full-width 2 and 9) so a numbered Mela declaration resolves.
+  const text = String(name).normalize('NFKC').trim();
   const numeric = text.match(/^(?:(?:melakarta|melakartha|mela)[\s:#-]*)?(\d{1,2})$/i);
   if (numeric) return catalog.find(p => p.melakarta === Number(numeric[1])) ?? null;
   const identity = ragaIdentityInfo(text);
@@ -227,8 +228,17 @@ function isInitialsProse(text, tokens, candidates) {
   if (initialOnly && words.some(word => /^[A-Za-z][A-Za-z'-]+[,.!?]?$/.test(word) && /[a-z]/.test(word))) return true;
   return !/[SRGMPDN][123]/.test(text) && /^(?:[A-Za-z][A-Za-z'-]+\s+)*(?:[A-Z]\.\s*){2,}[A-Z][a-z]{2}[A-Za-z]*(?:\s+[A-Za-z][A-Za-z'-]+)*[,.]?$/.test(text);
 }
+// Prose or lyric rows: two or more ordinary words (letters that are not a swara spelling) that outnumber the swara-like tokens.
+// A row with one unreadable token among swaras keeps its notation status, so that token is still reported, not dropped.
+function isWordProseRow(text, tokens) {
+  const words = tokens.filter(t => /[A-Za-z]{2,}/.test(t) && !/^(?:[SRGMPDNsrgmpdn][123]?['′.]*)+$/.test(t));
+  const swaraLike = tokens.filter(t => /[A-Za-z]/.test(t) && !words.includes(t));
+  if (words.length >= 2 && words.length >= swaraLike.length) return true;
+  return /^\d+[.)]\s/.test(String(text).trim()) && words.length >= 1 && swaraLike.length <= 1;
+}
 function looksLikeNotation(text) {
   const tokens = notationTokens(text);
+  if (isWordProseRow(text, tokens)) return false;
   const candidates = tokens.filter(t => /^(?:[SRGMPDNsrgmpdn](?:[\d?]|['′.:]|$)|[;,_-](?::|$)|~)/.test(t));
   return !isInitialsProse(text, tokens, candidates) && candidates.length > 0 && (candidates.length >= 2 || tokens.length === 1 || (tokens.length === 2 && candidates.includes(tokens[0])));
 }
@@ -290,7 +300,9 @@ export function parseNotation(text, profile = null, { sourceConvention = true } 
       else { problem('Choose an explicit swara variant or resolve the raga.'); continue; }
     }
     const matches = notes.filter(n => n.name === name);
-    if (matches.length !== 1) { problem('Swara is missing or ambiguous in the selected profile.'); continue; }
+    // Profiles are validated to define each swara name once, so the duplicate branch is kept only as a truthful fallback.
+    if (matches.length === 0) { problem('Swara is not defined in the selected raga profile.'); continue; }
+    if (matches.length > 1) { problem('Swara is defined more than once in the selected raga profile.'); continue; }
     if (octave < (profile?.minimumOctave ?? -8) || octave > (profile?.maximumOctave ?? 8)) { problem('Register is outside the selected profile.'); continue; }
     previous = { name, cents: matches[0].cents, octave };
     events.push({ id: uuid(), kind: 'pitch', ...previous, beats });

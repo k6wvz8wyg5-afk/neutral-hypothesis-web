@@ -10,7 +10,7 @@ const NO_EXTRACTABLE = /^(.*?): page (\d+) has no extractable text;/;
 const OCR_FAILED = /^(.*?): page (\d+): rendered-page OCR failed/;
 const IMAGE_OCR = /^(.*?): OCR is an unconfirmed draft;/;
 const FILENAME_ACTIVITY = /^(.*?): activity label is provisional from the filename;/;
-const OUTSIDE_APP = /^Some original attachments are stored outside the app\./;
+const OUTSIDE_APP = /^Some original attachments are stored outside the app[.:]/;
 const IDENTICAL_TEXT = /^Text files identical to the pasted note were retained without repeating their notation: (.*)$/;
 const REUSED_READING = /^Saved reviewed text and its recorded extraction were reused\./;
 const ROW_MESSAGE = /^(.*?), line (\d+): (.*)$/;
@@ -25,7 +25,7 @@ const ROW_TEMPLATES = [
     text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} commas, semicolons or hyphens, which currently play as silent gaps. Check the source; to lengthen a swara, write an explicit duration such as S:2 in the reviewed reading.`,
   },
   {
-    key: 'swara-missing', re: /^(?:.{1,40}?: )?Swara is missing or ambiguous in the selected (?:profile|raga)\./,
+    key: 'swara-missing', re: /^(?:.{1,40}?: )?Swara (?:is missing or ambiguous|is not defined|is defined more than once) in the selected (?:raga )?(?:profile|raga)\./,
     text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} a swara spelling that the selected raga profile does not define exactly once. Open Show details to see each spelling, and compare it with the swaras the raga defines; ${plural(n, 'that line does not play', 'those lines do not play')} until it matches.`,
   },
   {
@@ -255,10 +255,19 @@ const OTHER_TEMPLATES = [
     },
   },
   {
-    key: 'song-not-fully-read', re: /^song: attached song material was not fully read;/, file: null,
-    text: (_file, m, items) => /song-bound practice identified/.test(items[0])
-      ? 'song: attached song material was not fully read. The song-bound practice identified in the current reading remains available. No substitute was added for unread attachment content; open the attachment and compare it with the practice before relying on it.'
-      : 'song: attached song material was not fully read, and no song practice was identified in the current reading. The original remains available for later review.',
+    key: 'song-not-fully-read', re: /^song: (?:attached song material was not fully read\b|\d+ attached song-notation sources? (?:was|were) (?:not read|only partly read)\b)/, file: null,
+    text: (_file, m, items) => {
+      // Counts are parsed from the stored issue text. Older stored wording ("... were only partly read. The rest of the song plays") still groups here; the unsupported "rest of the song plays" claim is not repeated.
+      const notRead = /(\d+) attached song-notation sources? (?:was|were) not read/.exec(items[0])?.[1];
+      const partlyRead = /(\d+) attached song-notation sources? (?:was|were) only partly read/.exec(items[0])?.[1];
+      const parts = [];
+      if (notRead) parts.push(`${notRead} attached song-notation ${notRead === '1' ? 'source was' : 'sources were'} not read (stored outside the app or deferred by Quick start)`);
+      if (partlyRead) parts.push(`${partlyRead} attached song-notation ${partlyRead === '1' ? 'source was' : 'sources were'} only partly read`);
+      const lead = 'song: attached song material was not fully read' + (parts.length ? ': ' + parts.join(' and ') : '');
+      return /song-bound practice identified/.test(items[0])
+        ? lead + '. The song-bound practice identified in the current reading remains available. No substitute was added for unread attachment content; open the attachment and compare it with the practice before relying on it.'
+        : lead + ', and no song practice was identified in the current reading. The original remains available for later review.';
+    },
   },
   {
     key: 'imported-page-label', re: /^(.*?): imported page label is unresolved;/, file: 1,
@@ -462,7 +471,7 @@ const OTHER_TEMPLATES = [
   },
   {
     key: 'quick-start-attachments', re: /^Quick start: attached notation has not been read for music;/, file: null,
-    text: () => 'Quick start: the attached notation has not been read for music. Open “Original note and files” and choose “Prepare all activities from my sources” to read it, then check the result.',
+    text: () => 'Quick start: the attached notation has not been read for music. Untick Quick start and import the note again to read the attachments, or open “Original note and files” and choose “Prepare all activities from my sources”, then check the result.',
   },
   {
     key: 'page-over-extraction-limit', re: /^(.*?): page (\d+) exceeds the 500,000-character extraction limit;/, file: 1,
@@ -807,7 +816,7 @@ export const SHORT_ACTION = {
   'generated-study-unavailable': 'Change the practice range or raga, or write this as explicit notation.',
   'varisai-option-unavailable': 'Change the raga or practice range, or write the exercise as explicit notation.',
   'attachment-format': 'Add the notation as text in the note, or import a PDF or text copy.',
-  'quick-start-attachments': 'Open “Original note and files” and prepare all activities to read them.',
+  'quick-start-attachments': 'Untick Quick start and import again, or prepare all activities to read them.',
   'page-over-extraction-limit': 'Split the file into smaller parts, or add that page’s notation as text.',
   'page-one-study-context': 'Check page 1 of the original and write its declarations into the note.',
   'expression-without-pitch': 'Place the expression mark after the note it applies to, or remove it.',

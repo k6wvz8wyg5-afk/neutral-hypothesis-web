@@ -119,6 +119,8 @@ export function mapPhrase(phrase, variantID, issues, location) {
     eventIDs.add(e.id.toLowerCase());
     requireThat(['draft', 'confirmed', 'needsReview'].includes(e.confirmation), 'invalid native event confirmation.');
     const mapped = {id: e.id.toLowerCase(), kind: e.kind, beats: rational(e.duration, 'event duration'), nativeConfirmation: e.confirmation};
+    // A native rest is an explicit silence (not a sustain dash), so movement proposals must not bridge it.
+    if (e.kind === 'rest') mapped.explicitRest = true;
     if (e.kind === 'pitch') { Object.assign(mapped, pitch(e.swara, 'event')); hasPitch = true; }
     else { requireThat(e.swara === undefined || e.swara === null, 'nonpitch event contains a swara.'); if (e.kind === 'hold') requireThat(hasPitch, 'hold follows no active pitch.'); else hasPitch = false; }
     requireThat(Array.isArray(e.expressions ?? []) && (e.expressions ?? []).length <= 256, 'invalid expression array.');

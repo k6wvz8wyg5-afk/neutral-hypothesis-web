@@ -147,3 +147,12 @@ export function retainUneditedNoteText(original,displayed){
   const normalized=value=>value.replace(/\r\n?/g,'\n');
   return normalized(original)===normalized(displayed)?original:displayed;
 }
+// Attachments that can carry printed or photographed notation. Audio and video are not read as notation, so they never make a song unread.
+const NOTATION_ATTACHMENT_NAME = /\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i;
+export function isNotationAttachment(name) { return NOTATION_ATTACHMENT_NAME.test(String(name ?? '')); }
+// Notice shown beside the Continue control while Quick start is on and attached PDFs/images would be left unread. Empty when nothing is deferred.
+export function quickStartNotationNotice(notationCount, quickStart) {
+  const n = Number(notationCount) || 0;
+  if (!quickStart || n === 0) return '';
+  return `Quick start is on: ${n} attachment${n === 1 ? '' : 's'} (PDFs/images) will not be read. Untick Quick start to read ${n === 1 ? 'it' : 'them'}.`;
+}

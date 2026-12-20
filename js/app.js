@@ -8,7 +8,7 @@ import { prepareLesson, findProfile, proposeContours, describeMovementAvailabili
 import { ClarinetPlayer, makeTimeline, listenAction, isRepeatActivation } from './audio.js';
 import { previewNativeBackup } from './native-backup.js';
 import { recognizeLocal, stopOCR } from './ocr.js';
-import { readNotesBundle, retainUneditedNoteText, unkeptAttachments, NOTE_LIMIT_TEXT, NOTE_LIMIT_NOTICE, NOTE_SKIP_TEXT } from './notes-bundle.js';
+import { readNotesBundle, retainUneditedNoteText, unkeptAttachments, NOTE_LIMIT_TEXT, NOTE_LIMIT_NOTICE, NOTE_SKIP_TEXT, isNotationAttachment, quickStartNotationNotice } from './notes-bundle.js';
 import { createNoteImportSession, noteProgressText, noteFailure, noteErrorMarkup, DRAFT_CONFLICT_MESSAGE } from './notes-read.js';
 import { formatBytes } from './zip.js';
 import { splitRagaIssues, plainIssueText, ragaSuggestionFromLines, NO_RAGA_PLAIN, withoutRagaMissingIssues } from './raga-status.js';
@@ -193,7 +193,7 @@ function unkeptAcknowledgementMessage(unkept){
 function skippedNoticeMarkup(list){return list?.length?`<div class="card" data-skipped-notice><p><strong>${esc(skippedSentence(list))}</strong></p><p class="quiet">Keep the complete original ZIP in Files or iCloud Drive to keep these originals.</p></div>`:'';}
 
 function noteSelectionView(){
- const n=state.noteImport,selected=new Set(n.selectedIndexes??n.bundle.files.map((_,i)=>i));return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><h1>Choose what stays offline</h1><p>Keep the complete original ZIP in iCloud Drive or another Files location. The app keeps only the attachments you select; other originals can be loaded from that ZIP later.</p><p class="quiet">iCloud location and sync are controlled by Files. This app cannot verify iCloud upload or fetch files silently.</p><section class="card">${n.bundle.files.map((f,i)=>`<label class="source-file"><input style="width:auto" type="checkbox" data-offline-choice="${i}" ${selected.has(i)?'checked':''}><span>${esc(f.name)} · ${bytes(f.size)}</span></label>`).join('')}${skippedNoteView(n.bundle.skippedAttachments)}<p class="quiet" id="note-unkept">${esc(unkeptText(unkeptAttachments(n.bundle.files,[...selected],n.bundle.skippedAttachments)))}</p><p id="note-selection-bytes"></p><button class="button secondary" id="save-original-archive">Save original ZIP to Files</button><label class="quiet spacer"><input style="width:auto" type="checkbox" id="archive-kept" ${n.archiveKept?'checked':''}>I have kept the complete original ZIP in Files or iCloud Drive.</label><p class="quiet">Leave all selected to keep every original that the app can store offline. Omitted and skipped attachments are listed as unavailable offline; your backup will contain their descriptions, not their bytes.</p><button class="button" id="start-note-practice">Continue with selected files</button></section></main>`;
+ const n=state.noteImport,selected=new Set(n.selectedIndexes??n.bundle.files.map((_,i)=>i));return `<main class="shell"><button class="text-button" id="back-library">← Your songs</button><h1>Choose what stays offline</h1><p>Keep the complete original ZIP in iCloud Drive or another Files location. The app keeps only the attachments you select; other originals can be loaded from that ZIP later.</p><p class="quiet">iCloud location and sync are controlled by Files. This app cannot verify iCloud upload or fetch files silently.</p><section class="card">${n.bundle.files.map((f,i)=>`<label class="source-file"><input style="width:auto" type="checkbox" data-offline-choice="${i}" ${selected.has(i)?'checked':''}><span>${esc(f.name)} · ${bytes(f.size)}</span></label>`).join('')}${skippedNoteView(n.bundle.skippedAttachments)}<p class="quiet" id="note-unkept">${esc(unkeptText(unkeptAttachments(n.bundle.files,[...selected],n.bundle.skippedAttachments)))}</p><p id="note-selection-bytes"></p><button class="button secondary" id="save-original-archive">Save original ZIP to Files</button><label class="quiet spacer"><input style="width:auto" type="checkbox" id="archive-kept" ${n.archiveKept?'checked':''}>I have kept the complete original ZIP in Files or iCloud Drive.</label><p class="quiet">Leave all selected to keep every original that the app can store offline. Omitted and skipped attachments are listed as unavailable offline; your backup will contain their descriptions, not their bytes.</p><label class="quiet"><input style="width:auto;min-height:auto;margin-right:7px" type="checkbox" id="selection-quick-start"${n.quickStart?' checked':''}>Quick start from note text</label><p id="quick-start-notation-notice" class="notice" role="status"></p><button class="button" id="start-note-practice">Continue with selected files</button></section></main>`;
 }
 function captureNoteSelection(){
  const n=state.noteImport;if(!n)return;
@@ -202,7 +202,9 @@ function captureNoteSelection(){
  const archiveKept=root.querySelector('#archive-kept');if(archiveKept)n.archiveKept=archiveKept.checked;
 }
 function selectedNoteFiles(){captureNoteSelection();return [...(state.noteImport?.selectedIndexes??[])];}
-function updateSelectionSize(){const n=state.noteImport,selected=selectedNoteFiles(),size=selected.reduce((sum,i)=>sum+n.bundle.files[i].size,0);document.querySelector('#note-unkept').textContent=unkeptText(unkeptAttachments(n.bundle.files,selected,n.bundle.skippedAttachments));document.querySelector('#note-selection-bytes').textContent=`${(size/1048576).toFixed(1)} MiB selected for offline use`;}
+function updateSelectionSize(){const n=state.noteImport,selected=selectedNoteFiles(),size=selected.reduce((sum,i)=>sum+n.bundle.files[i].size,0);document.querySelector('#note-unkept').textContent=unkeptText(unkeptAttachments(n.bundle.files,selected,n.bundle.skippedAttachments));document.querySelector('#note-selection-bytes').textContent=`${(size/1048576).toFixed(1)} MiB selected for offline use`;updateQuickStartNotice();}
+// Counts the selected PDF/image attachments that Quick start would leave unread (the same files startSelectedNote passes to preparation).
+function updateQuickStartNotice(){const n=state.noteImport,el=document.querySelector('#quick-start-notation-notice');if(!n||!el)return;const count=selectedNoteFiles().filter(i=>isNotationAttachment(n.bundle.files[i]?.name)).length;el.textContent=quickStartNotationNotice(count,n.quickStart);}
 async function startSelectedNote(){
  let n=state.noteImport;const selectedIndexes=selectedNoteFiles(),selected=new Set(selectedIndexes);const unkept=unkeptAttachments(n.bundle.files,selectedIndexes,n.bundle.skippedAttachments);let omitted=unkept.filter(u=>u.origin==='omitted').map(u=>u.file);
  // One list covers manual omissions and automatically skipped attachments; both need the same archive acknowledgement and name the attachments.
@@ -499,8 +501,16 @@ async function prepareSources(overrideText = null, signal = null, {deferAttachme
     else grouped.set(digest,{blob,originalName:name,originalNames:[...aliases],...(input.sourceRelativePath?{sourceRelativePath:input.sourceRelativePath}:{}),...(input.sourceRelativePaths?{sourceRelativePaths:input.sourceRelativePaths}:{}),type:blob.type,role:personalTake?'personalTake':input.role??null,sha256:digest,...(input.id?{id:input.id}:{})});
   }
   // Skipped attachments (listed at import or saved with the lesson) are outside the app too, so they raise the same issue and unsupported-activity marking.
-  const skippedKept=(state.draft.bundleSkipped??(state.draft.existing?state.lesson?.skippedAttachments:null)??[]).length>0;
-  const sources=[],duplicateNotes=[],attachmentIssues=[...(savedFiles.some(f=>f.offline===false)||(state.draft.externalSources??[]).length||skippedKept?['Some original attachments are stored outside the app. Load them from Files to read or play them; they were not included in this preparation.']:[])],unsupportedActivities=(savedFiles.some(f=>f.offline===false)||(state.draft.externalSources??[]).length||skippedKept)?['song','alapana','kalpanaSwara']:[];
+  const skippedList=state.draft.bundleSkipped??(state.draft.existing?state.lesson?.skippedAttachments:null)??[];
+  const skippedKept=skippedList.length>0;
+  // Count of attachments outside the app: saved originals kept offline===false, external sources and skipped entries. Skip reasons are counted separately so the notice names the size-limit skips.
+  const outsideCount=savedFiles.filter(f=>f.offline===false).length+(state.draft.externalSources??[]).length+skippedList.length;
+  const sizeSkips=skippedList.filter(s=>s.reason==='file').length,totalSkips=skippedList.filter(s=>s.reason==='total').length;
+  const outsideNotice=`Some original attachments are stored outside the app: ${outsideCount} ${outsideCount===1?'attachment is':'attachments are'} not included in this preparation. Load ${outsideCount===1?'it':'them'} from Files to read or play ${outsideCount===1?'it':'them'}.`+(sizeSkips?` ${sizeSkips} skipped for the per-file size limit.`:'')+(totalSkips?` ${totalSkips} skipped for the total size limit.`:'');
+  const sources=[],duplicateNotes=[],attachmentIssues=[...(savedFiles.some(f=>f.offline===false)||(state.draft.externalSources??[]).length||skippedKept?[outsideNotice]:[])],unsupportedActivities=(savedFiles.some(f=>f.offline===false)||(state.draft.externalSources??[]).length||skippedKept)?['song','alapana','kalpanaSwara']:[];
+  // Song, alapana and kalpanaSwara are unread only when an outside attachment can carry notation (PDF or image). Audio or video outside the app does not make them unread.
+  const outsideNotationNames=[...savedFiles.filter(f=>f.offline===false).map(f=>f.originalName??f.name),...(state.draft.externalSources??[]).map(f=>f.originalName??f.name),...(state.draft.bundleSkipped??(state.draft.existing?state.lesson?.skippedAttachments:null)??[]).map(f=>f.name)].filter(Boolean);
+  if(!outsideNotationNames.some(n=>/\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i.test(String(n))))unsupportedActivities.length=0;
   for(const source of grouped.values()){
     if(source.role==='personalTake'||/^audio\//i.test(source.type))continue;
     let identical=false;
@@ -512,7 +522,7 @@ async function prepareSources(overrideText = null, signal = null, {deferAttachme
   if (!state.draft.originalText.trim() && !sources.length) throw new Error('Paste a note or add a source file first.');
   if (state.draft.ragaName && !findProfile(state.draft.ragaName, state.catalog)) throw new Error('This raga name is not in the nominal catalog. Leave it blank and declare explicit ascending/descending paths in your source instead.');
   let extraction = state.preview?.extraction??{text:'',pages:[],studyContexts:[],files:[],issues:[]};
-  if(deferAttachments)extraction={text:'',pages:[],studyContexts:[],files:sources.map(source=>({originalName:source.originalName,status:'deferred',unresolvedActivities:['song','alapana','kalpanaSwara']})),issues:sources.length?['Quick start: attached notation has not been read for music; text attachments are only compared with the note text. Selected files will be retained offline when you save. Descriptions of originals kept outside the app remain available. To read them later, open Original note and files, choose Prepare all activities from my sources. Supported PDF, image and plain-text attachments are attempted within reading limits; some may be skipped or partly read. Review the results, and verify any external originals and cache them first.']:[]};
+  if(deferAttachments)extraction={text:'',pages:[],studyContexts:[],files:sources.map(source=>({originalName:source.originalName,status:'deferred',unresolvedActivities:/\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i.test(source.originalName)?['song','alapana','kalpanaSwara']:[]})),issues:sources.length?['Quick start: attached notation has not been read for music; text attachments are only compared with the note text. Selected files will be retained offline when you save. Descriptions of originals kept outside the app remain available. To read them later, open Original note and files, choose Prepare all activities from my sources. Supported PDF, image and plain-text attachments are attempted within reading limits; some may be skipped or partly read. Review the results, and verify any external originals and cache them first.'.concat(sources.some(source=>/\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i.test(source.originalName))?(()=>{const unread=sources.filter(source=>/\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i.test(source.originalName)).length;return ` Quick start is on: ${unread} attachment${unread===1?'':'s'} (PDFs/images) will not be read. Untick Quick start to read ${unread===1?'it':'them'}.`;})():'')]:[]};
   const reusedReading=overrideText===null&&state.draft.existing&&state.draft.reviewText!=null;
    if(reusedReading)extraction=state.draft.reviewExtraction??state.lesson.extraction??{text:'',pages:[],studyContexts:[],files:[],issues:[]};
   else if (overrideText === null) {
@@ -543,14 +553,33 @@ async function prepareSources(overrideText = null, signal = null, {deferAttachme
   result=(await alignImportedExercises({...result,title:state.draft.title,id:state.draft.existing?state.lesson.id:state.draft.previewID},await exerciseTemplates(),state.catalog)).lesson;
   checkCancelled();
   const hasSongPractice = result.phrases.some(phrase => phrase.activity === 'song' || phrase.songExercise);
+  // Song-notation sources only partly read: extracted files whose reading flagged song, plus outside PDF/image sources when the outside-app marking flagged song.
+  // Not read: deferred by Quick start, or stored outside the app. Partly read: extracted, with song reading unresolved.
+  const songNotReadCount = extraction.files.filter(f => f.status === 'deferred' && (f.unresolvedActivities ?? []).includes('song')).length
+    + (unsupportedActivities.includes('song') ? outsideNotationNames.filter(n => /\.(?:pdf|png|jpe?g|webp|heic|gif|avif)$/i.test(String(n))).length : 0);
+  const songPartlyReadCount = extraction.files.filter(f => f.status !== 'deferred' && (f.unresolvedActivities ?? []).includes('song')).length;
+  const songUnreadCount = songNotReadCount + songPartlyReadCount;
   const unresolvedNotice = /^(song|alapana|kalpanaSwara): imported source extraction is unresolved; no generated substitute will replace that material\.$/;
   result.issues = result.issues.map(issue => {
     const match = unresolvedNotice.exec(issue);
     if (!match) return issue;
     if (match[1] === 'song') {
+      // The count notice follows the pinned "attached song material was not fully read" wording (browser_qa.mjs expects that phrase in every song-uncertainty issue).
+      // Counts are split by state: not read (deferred or outside the app) versus only partly read. No claim is made about what plays.
+      const plural = n => n === 1 ? '' : 's';
+      const notReadPart = songNotReadCount > 0
+        ? `${songNotReadCount} attached song-notation source${plural(songNotReadCount)} ${songNotReadCount === 1 ? 'was' : 'were'} not read (stored outside the app or deferred by Quick start)`
+        : '';
+      const partlyPart = songPartlyReadCount > 0
+        ? `${songPartlyReadCount} attached song-notation source${plural(songPartlyReadCount)} ${songPartlyReadCount === 1 ? 'was' : 'were'} only partly read`
+        : '';
+      const countBody = notReadPart && partlyPart ? `${notReadPart} and ${partlyPart}` : (notReadPart || partlyPart);
+      const partly = countBody
+        ? `attached song material was not fully read: ${countBody}`
+        : 'attached song material was not fully read';
       return hasSongPractice
-        ? 'song: attached song material was not fully read; song-bound practice identified in the current reading remains available. No substitute was added for unread attachment content.'
-        : 'song: attached song material was not fully read; no song practice was identified in the current reading. The original remains available for later review.';
+        ? `song: ${partly}; song-bound practice identified in the current reading remains available. No substitute was added for unread attachment content.`
+        : `song: ${partly}; no song practice was identified in the current reading. The original remains available for later review.`;
     }
     const count = sourceActivityCounts.get(match[1]);
     if (!count) return issue;
@@ -897,7 +926,7 @@ function bindCommon() {
 }
 function bindView() {
   if(state.view==='noteSelection'){
-    updateSelectionSize();root.querySelectorAll('[data-offline-choice]').forEach(e=>e.addEventListener('change',updateSelectionSize));root.querySelector('#archive-kept').addEventListener('change',captureNoteSelection);
+    updateSelectionSize();root.querySelectorAll('[data-offline-choice]').forEach(e=>e.addEventListener('change',updateSelectionSize));root.querySelector('#archive-kept').addEventListener('change',captureNoteSelection);root.querySelector('#selection-quick-start')?.addEventListener('change',event=>{if(state.noteImport){state.noteImport.quickStart=event.target.checked;updateQuickStartNotice();}});
     bind('start-note-practice',()=>action(startSelectedNote));bind('save-original-archive',()=>{captureNoteSelection();saveFile(state.noteImport.archive,state.noteImport.archive.name)?.catch(e=>{if(e.name!=='AbortError')toast(e.message,true);});});
   } else if(state.view==='notesBundle'){
     document.querySelector('#notes-package').addEventListener('change',event=>{const file=event.target.files[0];event.target.value='';if(file)startNoteImport(file).catch(error=>showNoteError(error));});
