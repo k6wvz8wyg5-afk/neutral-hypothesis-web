@@ -101,10 +101,13 @@ export function lyricStatusMarkup(phrase) {
 // v32e: song-level unaligned lyric lines (only lines under a recognised section label). Never attached to notes.
 export function unalignedPanelMarkup(lesson, esc) {
   const lines = Array.isArray(lesson?.unalignedLyrics) ? lesson.unalignedLyrics : [];
-  if (!lines.length) return '';
+  // v33b: lyric-like lines that could not be paired are counted, never shown as text. The count is generic.
+  const unpairedCount = Number.isInteger(lesson?.unpairedLyricLikeCount) && lesson.unpairedLyricLikeCount > 0 ? lesson.unpairedLyricLikeCount : 0;
+  const unpaired = unpairedCount ? `<p class="quiet small-spacer" id="unpaired-lyric-count">${unpairedCount} lyric-like ${unpairedCount === 1 ? 'line' : 'lines'} could not be paired.</p>` : '';
+  if (!lines.length) return unpaired;
   const notShown = Number.isInteger(lesson.unalignedLyricsNotShown) && lesson.unalignedLyricsNotShown > 0 ? `<p class="quiet small-spacer" id="unaligned-more">${lesson.unalignedLyricsNotShown} more not shown.</p>` : '';
   const items = lines.map(line => `<li><span class="lyric-tag">${esc(line.label)}</span> <span class="lyric-text">${esc(line.text)}</span></li>`).join('');
-  return `<details class="unaligned-lyrics"><summary>Song lyrics (unaligned from note)</summary><p class="quiet small-spacer">These lines are not attached to any note. They are shown under their section label only.</p><ul class="unaligned-list">${items}</ul>${notShown}</details>`;
+  return `<details class="unaligned-lyrics"><summary>Song lyrics (unaligned from note)</summary><p class="quiet small-spacer">These lines are not attached to any note. They are shown under their section label only.</p><ul class="unaligned-list">${items}</ul>${notShown}${unpaired}</details>`;
 }
 
 // v32e: manual lyric control for one song row. Combined phrases (no lyricKey) get a one-line note instead of the form.

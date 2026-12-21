@@ -1,5 +1,5 @@
 import {buildSongExercises,SONG_EXERCISE_VERSION,validateSongExerciseMovements} from './song-exercises.js';
-import {prepareLesson,findProfile,profileDeclarations,normalizedSettings,hasUnsupportedContextRules,ragaIdentityComparisonKey,JAGAN_QUALIFIER_ISSUE,explicitPathIdentityNotice} from './music.js';
+import {prepareLesson,findProfile,profileDeclarations,normalizedSettings,hasUnsupportedContextRules,ragaIdentityComparisonKey,JAGAN_QUALIFIER_ISSUE,explicitPathIdentityNotice,engineReadingFor} from './music.js';
 import {eventFrequency} from './audio.js';
 import {canonicalJSON} from './storage.js';
 const oldChoices=new Set(['ascendingDescending','sarali','jantai','dhattu','alankara','upperRegister','lowerRegister']);
@@ -44,7 +44,7 @@ export async function alignImportedExercises(lesson,data,catalog=[]){
  };
  let profile=lesson.profile,resolutionNotice=resolutionDisclosure(lesson.profile);
  if((!profile?.ascending?.length||!profile?.descending?.length)&&!hasUnsupportedContextRules(profile)){
-  const reading=lesson.sourceText??lesson.originalText??'';
+  const reading=lesson.sourceText!=null?engineReadingFor(lesson):(lesson.originalText??'');
   const prepared=prepareLesson({title:lesson.title,sourceText:reading,settings},catalog);
   const nominal=!profileDeclarations(reading).hasDeclarations?findProfile(profile?.name??lesson.ragaName,catalog):null;
   const resolved=prepared.profile??nominal;

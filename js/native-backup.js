@@ -4,7 +4,7 @@
  */
 import { STORAGE_LIMITS, canonicalJSON, validateImportPlanShape } from './storage.js';
 import { convertLPCMCAF, CAFConversionError } from './caf.js';
-import { stripFootnoteMarkers } from './music.js';
+import { stripFootnoteMarkers, removeSourceRoleSentinels } from './music.js';
 import { prepareLesson } from './music.js';
 
 const MAX_ARCHIVE = Math.min(64 * 1024 * 1024, STORAGE_LIMITS.backupBytes);
@@ -115,10 +115,17 @@ function lyricEventFields(event, location, issues) {
   if (event.lyricSustain !== undefined) { if (typeof event.lyricSustain === 'boolean') out.lyricSustain = event.lyricSustain; else issues.push(`${location}: invalid event lyric sustain dropped.`); }
   if (event.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(event.lyricAlignment)) out.lyricAlignment = event.lyricAlignment; else issues.push(`${location}: invalid event lyric alignment dropped.`); }
   if (event.lyricMode !== undefined) { if (['total', 'sounded'].includes(event.lyricMode)) out.lyricMode = event.lyricMode; else issues.push(`${location}: invalid event lyric mode dropped.`); }
+  // v33 display tiles are copied with the same limits storage enforces.
+  if (event.displayLetter !== undefined) { if (typeof event.displayLetter === 'string' && event.displayLetter.length >= 1 && event.displayLetter.length <= 8) out.displayLetter = event.displayLetter; else issues.push(`${location}: invalid display letter dropped.`); }
+  if (event.displayRole !== undefined) { if (['letter', 'sustain'].includes(event.displayRole)) out.displayRole = event.displayRole; else issues.push(`${location}: invalid display role dropped.`); }
+  if (event.displayOnly !== undefined) { if (typeof event.displayOnly === 'boolean') out.displayOnly = event.displayOnly; else issues.push(`${location}: invalid display tile flag dropped.`); }
   return out;
 }
 function lyricPhraseFields(phrase, eventCount, location, issues) {
   const out = {};
+  if (phrase.lyricBlock !== undefined) { if (typeof phrase.lyricBlock === 'boolean') out.lyricBlock = phrase.lyricBlock; else issues.push(`${location}: invalid lyric block flag dropped.`); }
+  if (phrase.lyricAsWritten !== undefined) { if (typeof phrase.lyricAsWritten === 'boolean') out.lyricAsWritten = phrase.lyricAsWritten; else issues.push(`${location}: invalid lyric as-written flag dropped.`); }
+  if (phrase.displayOnly !== undefined) { if (typeof phrase.displayOnly === 'boolean') out.displayOnly = phrase.displayOnly; else issues.push(`${location}: invalid display-only flag dropped.`); }
   if (phrase.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(phrase.lyricAlignment)) out.lyricAlignment = phrase.lyricAlignment; else issues.push(`${location}: invalid lyric alignment dropped.`); }
   if (phrase.lyricText !== undefined) { if (typeof phrase.lyricText === 'string' && phrase.lyricText.length <= 20000) out.lyricText = phrase.lyricText; else issues.push(`${location}: invalid lyric text dropped.`); }
   if (phrase.lyricBars !== undefined) {
@@ -139,7 +146,7 @@ function lyricPhraseFields(phrase, eventCount, location, issues) {
 // Lines the lesson validator would reject are dropped and reported, never copied; a derivation failure is reported and leaves both fields absent.
 export function unalignedFromOriginalText(title, originalText, issues, location) {
   let result;
-  try { result = prepareLesson({ title: String(title ?? ''), sourceText: String(originalText ?? '') }); }
+  try { result = prepareLesson({ title: String(title ?? ''), sourceText: removeSourceRoleSentinels(String(originalText ?? '')) }); }
   catch (error) { issues.push(`${location}: song lyric lines could not be derived from the original note (${String(error?.message ?? error).slice(0, 200)}). Re-prepare the lesson to restore the Song lyrics panel.`); return {}; }
   const lines = Array.isArray(result.unalignedLyrics) ? result.unalignedLyrics : [];
   const kept = lines.filter(l => typeof l?.label === 'string' && l.label.length > 0 && l.label.length <= 80 && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400).map(l => ({label: l.label, text: l.text}));
@@ -147,6 +154,7 @@ export function unalignedFromOriginalText(title, originalText, issues, location)
   const out = {};
   if (kept.length) out.unalignedLyrics = kept;
   if (Number.isInteger(result.unalignedNotShown) && result.unalignedNotShown > 0) out.unalignedLyricsNotShown = result.unalignedNotShown;
+  if (Number.isInteger(result.unpairedLyricLikeCount) && result.unpairedLyricLikeCount > 0) out.unpairedLyricLikeCount = result.unpairedLyricLikeCount;
   return out;
 }
 export function mapPhrase(phrase, variantID, issues, location) {
@@ -314,7 +322,14 @@ export async function previewNativeBackup(input) {
       const {generatedGuidePreview, packagedGuideTrial, referenceTuning, settings: nativeSettings, ...retained} = copy(t);
       return {...retained, nativeLessonID: t.lessonID, lessonID: id, settings: mapSettings(nativeSettings, issues, `${location} / take ${t.filename}`), nativeFileID: `${id}-media-${entries.get(t.filename).sha256.slice(0, 20)}-${UTF8.encode(t.filename).length}`};
     });
-    const lesson = {id, title: stripFootnoteMarkers(native.title.trim()) || 'Untitled native lesson', originalText: native.originalText, phrases: active?.phrases ?? [], profile: active?.profile ?? null, settings, selections, variants, activeVariantID: active?.id ?? null, currentActivity: ACTIVITIES.has(native.settings.selectedPracticeActivity) ? native.settings.selectedPracticeActivity : 'varisai', nativeTakes: takes, originalNative: {format:'NeutralHypothesisNativeMetadataReference',nativeMetadataFileID:`${prefix}-${library.lessons[0].id}-native-metadata`,metadataSHA256,nativeLessonID:native.id}, nativeArchiveSHA256: archiveSHA256, nativeMetadataSHA256: metadataSHA256, createdAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), updatedAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), fileIDs: []};
+    const lesson = {id, title: stripFootnoteMarkers(native.title.trim()) || 'Untitled native lesson', originalText: typeof native.originalText === 'string' ? removeSourceRoleSentinels(native.originalText) : native.originalText, phrases: active?.phrases ?? [], profile: active?.profile ?? null, settings, selections, variants, activeVariantID: active?.id ?? null, currentActivity: ACTIVITIES.has(native.settings.selectedPracticeActivity) ? native.settings.selectedPracticeActivity : 'varisai', nativeTakes: takes, originalNative: {format:'NeutralHypothesisNativeMetadataReference',nativeMetadataFileID:`${prefix}-${library.lessons[0].id}-native-metadata`,metadataSHA256,nativeLessonID:native.id}, nativeArchiveSHA256: archiveSHA256, nativeMetadataSHA256: metadataSHA256, createdAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), updatedAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), fileIDs: []};
+    // v33: the lowercase swara convention is kept when valid; lessons saved before v33 carry none (default 'display').
+    if (['display', 'twelve'].includes(native.lowercaseMode)) lesson.lowercaseMode = native.lowercaseMode;
+    // v33f: explicit source roles pass through when every key and value is valid; any other entry is dropped (the native file keys its sources differently, so a bad entry must not fail the import).
+    if (native.sourceRoles && typeof native.sourceRoles === 'object' && !Array.isArray(native.sourceRoles)) {
+      const roles = Object.fromEntries(Object.entries(native.sourceRoles).filter(([key, role]) => (key === 'note' || /^[a-f0-9]{64}$/.test(key)) && ['song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(role)));
+      if (Object.keys(roles).length) lesson.sourceRoles = roles;
+    }
     const owners = new Map();
     for (const attachment of native.attachments) {
       const originalName = attachment.originalFilename ?? attachment.filename, prior = owners.get(attachment.filename);
@@ -368,6 +383,17 @@ export async function previewNativeBackup(input) {
     const manualLyrics = {};
     for (const phrase of lesson.phrases ?? []) if (phrase.lyricSource === 'manual' && typeof phrase.lyricKey === 'string' && typeof phrase.manualLyric === 'string') manualLyrics[phrase.lyricKey] = phrase.manualLyric;
     if (Object.keys(manualLyrics).length) lesson.manualLyrics = manualLyrics;
+    // v33k: a native restore carries the Song source when an explicit song role names it (the note, or an attachment by its file sha256).
+    // Auto-detected song sources are not in the native file, so such a lesson keeps no recorded source (shown as not recorded).
+    if (lesson.sourceRoles) {
+      const songKeys = Object.keys(lesson.sourceRoles).filter(key => lesson.sourceRoles[key] === 'song');
+      const songKey = songKeys.includes('note') ? 'note' : songKeys[0];
+      if (songKey) {
+        // v33n: the label names every explicit Song source, including the note when it is one of them (same rule as songSourceFor).
+        const labelOf = key => { if (key === 'note') return 'Note text'; const match = [...owners].find(([name]) => entries.get(name)?.sha256 === key); return String(match?.[1].originalName ?? 'Attachment'); };
+        lesson.songSource = {id: songKey, label: songKeys.map(labelOf).join(' + ').slice(0, 500), role: 'song', reason: 'user'};
+      }
+    }
     lessons.push(lesson);
   }
   // A valid zero-lesson backup contains no media but still gets an evidence lesson.

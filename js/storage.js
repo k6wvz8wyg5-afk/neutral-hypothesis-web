@@ -96,6 +96,11 @@ function checkLyrics(phrase) {
   if (phrase.lyricKey !== undefined) fail(typeof phrase.lyricKey === 'string' && /^lyric-[0-9a-f]{8}-\d+$/.test(phrase.lyricKey), 'Invalid lyric row key.');
   if (phrase.manualLyric !== undefined) fail(typeof phrase.manualLyric === 'string' && phrase.manualLyric.length <= 2000, 'Invalid manual lyric.');
   if (phrase.lyricSource !== undefined) fail(phrase.lyricSource === 'manual' && typeof phrase.manualLyric === 'string', 'Invalid lyric source.');
+  // v33: a lyric paired by block position (lyricBlock) and a display-only song row (displayOnly). Earlier phrases carry neither.
+  if (phrase.lyricBlock !== undefined) fail(typeof phrase.lyricBlock === 'boolean', 'Invalid lyric block flag.');
+  // v33e: a lyric kept as written (inline parentheses or '+' markers) and paired at phrase level.
+  if (phrase.lyricAsWritten !== undefined) fail(typeof phrase.lyricAsWritten === 'boolean', 'Invalid lyric as-written flag.');
+  if (phrase.displayOnly !== undefined) fail(typeof phrase.displayOnly === 'boolean', 'Invalid display-only flag.');
 
   if (phrase.lyricBars !== undefined) {
     fail(Array.isArray(phrase.lyricBars) && phrase.lyricBars.length <= 4096, 'Invalid lyric bars.');
@@ -106,6 +111,10 @@ function checkLyrics(phrase) {
     if (event.lyricSustain !== undefined) fail(typeof event.lyricSustain === 'boolean', 'Invalid event lyric sustain.');
     if (event.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(event.lyricAlignment), 'Invalid event lyric alignment.');
     if (event.lyricMode !== undefined) fail(['total', 'sounded'].includes(event.lyricMode), 'Invalid event lyric mode.');
+    // v33 display tiles: the letters as written (at most 8 characters), a role, and the display-only flag.
+    if (event.displayLetter !== undefined) fail(typeof event.displayLetter === 'string' && event.displayLetter.length >= 1 && event.displayLetter.length <= 8, 'Invalid display letter.');
+    if (event.displayRole !== undefined) fail(['letter', 'sustain'].includes(event.displayRole), 'Invalid display role.');
+    if (event.displayOnly !== undefined) fail(typeof event.displayOnly === 'boolean', 'Invalid display tile flag.');
   }
 }
 function checkPhrases(phrases) {
@@ -136,8 +145,18 @@ export function validateLesson(lesson) {
   fail(plain(lesson) && validID(lesson.id), 'A lesson needs a valid ID.');
   fail(typeof lesson.title === 'string' && lesson.title.trim() && lesson.title.length <= 500, 'Enter a song title (up to 500 characters).');
   fail(typeof lesson.originalText === 'string' && encoder.encode(lesson.originalText).length <= 2_000_000, 'A lesson original must be text of at most 2 MB.');
+  // v33k: reserved source-role sentinel characters are never stored in lesson text (they are removed at the input boundary).
+  fail(![lesson.originalText, lesson.sourceText, lesson.readingBaseText].some(text => typeof text === 'string' && text.includes('\u2063')), 'Saved lesson text must not contain reserved source-role characters.');
   if (lesson.sourceText !== undefined) fail(typeof lesson.sourceText === 'string' && encoder.encode(lesson.sourceText).length <= 2_000_000, 'A prepared source reading must be text of at most 2 MB.');
   checkSettings(lesson.settings); checkPhrases(lesson.phrases); checkProfile(lesson.profile);
+  // v33: the lowercase swara convention used to prepare this lesson. Lessons saved before v33 carry none; the default is 'display'.
+  if (lesson.lowercaseMode !== undefined) fail(['display', 'twelve'].includes(lesson.lowercaseMode), 'Invalid lowercase swara mode.');
+  // v33f: explicit source roles keyed by 'note' or a file sha256; 'auto' is never stored. songSource is the derived Song source shown in the UI.
+  // v33j: the saved reading carries no marker lines; its roles layout (marker value, kept-line position, anchor hash) is stored instead.
+  if (lesson.sourceRoleLayout !== undefined) fail(Array.isArray(lesson.sourceRoleLayout) && lesson.sourceRoleLayout.length <= 500 && lesson.sourceRoleLayout.every(entry => plain(entry) && ['auto', 'song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(entry.value) && Number.isSafeInteger(entry.before) && entry.before >= 0 && (entry.anchor === null || /^[0-9a-f]{8}$/.test(entry.anchor))), 'Invalid saved reading role layout.');
+  if (lesson.sourceRoles !== undefined) fail(plain(lesson.sourceRoles) && Object.entries(lesson.sourceRoles).every(([key, role]) => (key === 'note' || /^[a-f0-9]{64}$/.test(key)) && ['song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(role)), 'Invalid source role.');
+  if (lesson.songSource !== undefined && lesson.songSource !== null) fail(plain(lesson.songSource) && (lesson.songSource.id === 'note' || /^[a-f0-9]{64}$/.test(lesson.songSource.id)) && typeof lesson.songSource.label === 'string' && lesson.songSource.label.length <= 500 && lesson.songSource.role === 'song' && ['user', 'auto-default', 'auto-detect'].includes(lesson.songSource.reason), 'Invalid song source.');
+  if (lesson.readingBaseText !== undefined) fail(typeof lesson.readingBaseText === 'string' && encoder.encode(lesson.readingBaseText).length <= 2_000_000, 'Invalid saved reading base.');
   if (lesson.variants !== undefined) {
     fail(Array.isArray(lesson.variants) && lesson.variants.length <= 256, 'Invalid saved variant list.');
     for (const variant of lesson.variants) { fail(plain(variant) && validID(variant.id) && typeof variant.name === 'string', 'Invalid saved variant.'); checkPhrases(variant.phrases); checkProfile(variant.profile); }
@@ -147,6 +166,8 @@ export function validateLesson(lesson) {
   // v32: song-level unaligned lyric lines [{label (at most 80 characters), text (at most 400 characters)}] and manual lyrics keyed by row key. Earlier lessons carry neither.
   if (lesson.unalignedLyrics !== undefined) fail(Array.isArray(lesson.unalignedLyrics) && lesson.unalignedLyrics.length <= 64 && lesson.unalignedLyrics.every(l => plain(l) && typeof l.label === 'string' && l.label.length <= 80 && typeof l.text === 'string' && l.text.length <= 400), 'Invalid unaligned lyric list.');
   if (lesson.unalignedLyricsNotShown !== undefined) fail(Number.isInteger(lesson.unalignedLyricsNotShown) && lesson.unalignedLyricsNotShown >= 0 && lesson.unalignedLyricsNotShown <= 100000, 'Invalid unaligned lyric overflow count.');
+  // v33b: count of lyric-like lines that could not be paired (generic count; no text).
+  if (lesson.unpairedLyricLikeCount !== undefined) fail(Number.isInteger(lesson.unpairedLyricLikeCount) && lesson.unpairedLyricLikeCount >= 0 && lesson.unpairedLyricLikeCount <= 100000, 'Invalid unpaired lyric count.');
   if (lesson.manualLyrics !== undefined) fail(plain(lesson.manualLyrics) && Object.keys(lesson.manualLyrics).length <= 512 && Object.entries(lesson.manualLyrics).every(([key, value]) => /^lyric-[0-9a-f]{8}-\d+$/.test(key) && typeof value === 'string' && value.length <= 2000), 'Invalid manual lyric map.');
 
   // Attachments from a note import that were not kept offline: {name (at most 60 characters, no control characters), sizeBytes, reason ('file', 'total' or 'damaged')}. Earlier builds had no skippedAttachments handling, so this field was absent there; this build reads it.
@@ -182,7 +203,7 @@ function validateHistory(history) {
   fail(encoder.encode(text).length <= STORAGE_LIMITS.historyBytes, 'A historical snapshot exceeds the 8 MiB retention limit.');
   return JSON.parse(text);
 }
-const HISTORY_SOURCE_FIELDS = ['originalText', 'sourceText', 'extraction', 'originalNative'];
+const HISTORY_SOURCE_FIELDS = ['originalText', 'sourceText', 'extraction', 'originalNative', 'readingBaseText', 'sourceRoles', 'sourceRoleLayout', 'songSource'];
 function pickSource(snapshot) { return Object.fromEntries(HISTORY_SOURCE_FIELDS.filter(key => Object.hasOwn(snapshot, key)).map(key => [key, snapshot[key]])); }
 function materializeHistory(history, histories, lesson) {
   if (!history.snapshot) return history;

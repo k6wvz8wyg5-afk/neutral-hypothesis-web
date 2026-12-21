@@ -13,12 +13,15 @@ export function makeTimeline(phrase, settings) {
   const bpm = settings.bpm ?? phrase.bpm ?? 60, speed = settings.speed ?? 1;
   if (!finite(bpm, 20, 400) || !finite(speed, 0.25, 4)) throw new Error('Choose a tempo between 20 and 400 BPM and a supported speed.');
   if (!Array.isArray(phrase.events) || !phrase.events.length || phrase.events.length > 4096) throw new Error('Choose a playable phrase with at most 4096 events.');
-  const timeline = []; let cursor = 0, previous = null;
+  const timeline = [], marks = []; let cursor = 0, previous = null;
   for (let index = 0; index < phrase.events.length; index++) {
     const event = phrase.events[index];
     if (!finite(event.beats, 1 / 1024, 128)) throw new Error('A source duration is unresolved; correct it before listening.');
     const duration = event.beats * 60 / bpm / speed;
-    if (event.kind === 'rest') { previous = null; }
+    // v33b: a display-only tile is a silent rest; it is kept as a mark so the whole-song highlight can still advance across it.
+    // v33l/v33m: a song ';' or ',' holds the previous pitch (same extension as a hold); a leading one with no previous pitch is a silent rest.
+    if (event.kind === 'rest' && event.holdsPrevious === true && previous) { previous.duration += duration; previous.lastIndex = index; }
+    else if (event.kind === 'rest') { previous = null; if (event.displayOnly === true) marks.push({ index, start: cursor, duration, displayOnly: true }); }
     else if (event.kind === 'hold') {
       if (!previous) throw new Error('A hold has no preceding pitch. No musical reading was invented.');
       previous.duration += duration; previous.lastIndex = index;
@@ -42,7 +45,7 @@ export function makeTimeline(phrase, settings) {
   }
   if (cursor > 1200) throw new Error('Choose a phrase shorter than twenty minutes.');
   if (!timeline.length) throw new Error('This phrase has no playable notes.');
-  return { notes: timeline, duration: cursor };
+  return { notes: timeline, marks, duration: cursor };
 }
 
 // One decision for the Listen/Stop control. Whole-song activity is the sequencer state (running, loading the next phrase, or paused), not the phrase player state, which is 'stopped' between phrases.
@@ -177,7 +180,7 @@ export class ClarinetPlayer extends EventTarget {
       fill();
       const repetition = Math.min(repeatCount, Math.floor(totalElapsed / timeline.duration) + 1);
       const elapsed = Math.min(timeline.duration, totalElapsed - (repetition - 1) * timeline.duration);
-      const active = timeline.notes.find(n => elapsed >= n.start && elapsed < n.start + n.duration);
+      const active = timeline.notes.find(n => elapsed >= n.start && elapsed < n.start + n.duration) ?? (timeline.marks ?? []).find(m => elapsed >= m.start && elapsed < m.start + m.duration);
       this.emit('progress', { elapsed, totalElapsed, duration: timeline.duration, totalDuration, index: active?.index ?? -1, repetition, repeatCount, phraseIndex: this.sequence?.index ?? null });
     }, 70);
     return { timeline, finished };

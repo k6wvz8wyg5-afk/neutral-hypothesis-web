@@ -22,7 +22,7 @@ const ROW_TEMPLATES = [
   },
   {
     key: 'punctuation', re: /^punctuation convention is unconfirmed/,
-    text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} commas, semicolons or hyphens, which currently play as silent gaps. Check the source; to lengthen a swara, write an explicit duration such as S:2 in the reviewed reading.`,
+    text: (file, n) => `${file}: ${n} ${plural(n, 'line uses', 'lines use')} commas, semicolons or hyphens. Hyphens play as silent gaps; commas and semicolons hold the previous swara. Check the source; to lengthen a swara, write an explicit duration such as S:2 in the reviewed reading.`,
   },
   {
     key: 'swara-missing', re: /^(?:.{1,40}?: )?Swara (?:is missing or ambiguous|is not defined|is defined more than once) in the selected (?:raga )?(?:profile|raga)\./,
@@ -714,7 +714,7 @@ export const SHORT_ACTION = {
   'filename-activity': 'Check the activity headings in the sources; they came from filenames.',
   'outside-app': 'Load the attachments kept outside the app from Files or iCloud Drive.',
   'row:leading-hyphen': 'Check source timing; lines starting with a hyphen play as silent gaps.',
-  'row:punctuation': 'Check the source; commas, semicolons and hyphens play as silent gaps.',
+  'row:punctuation': 'Check the source; hyphens play as silent gaps, and commas and semicolons hold the previous swara.',
   'row:swara-missing': 'Correct swara spellings to ones the raga profile defines exactly once.',
   'row:unsupported-token': 'Correct the unrecognised tokens in the reviewed reading.',
   'row:register': 'Check the register of lines outside the preferred range.',

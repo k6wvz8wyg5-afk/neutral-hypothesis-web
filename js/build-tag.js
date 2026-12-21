@@ -1,7 +1,7 @@
-// v32e visible build label. The short id is the first 8 hex characters of the package version in asset-manifest.json
-// (prepare_package.py derives it as the first 16 hex of the SHA-256 of the serialized manifest). Falls back to "v32" alone
-// when the manifest cannot be read (for example, before the first offline package exists).
-export const BUILD_LABEL = 'v32';
+// v32e visible build label; v33g moves the label to v33 through this single constant. The short id is the first 8 hex characters of the
+// package version in asset-manifest.json (prepare_package.py derives it as the first 16 hex of the SHA-256 of the serialized manifest).
+// Falls back to BUILD_LABEL alone when the manifest cannot be read (for example, before the first offline package exists).
+export const BUILD_LABEL = 'v33';
 const PACKAGE_ID = /^[0-9a-f]{16}$/;
 
 export function buildTagText(manifestVersion) {
