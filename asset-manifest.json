@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "65416439b10c2307",
-  "totalBytes": 32189773,
+  "version": "dec327c09a290a7a",
+  "totalBytes": 32220768,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -80,18 +80,23 @@
     },
     {
       "url": "index.html",
-      "bytes": 1239,
-      "sha256": "7689c5f13451dedfaf6de52e9095a9aafb38940d67b2f071d96e93c6cccb5a01"
+      "bytes": 1310,
+      "sha256": "de8f9bd92ecc1aeb5b714358adb6f3731703350fe2634bd27aea5ae896c56816"
     },
     {
       "url": "js/app.js",
-      "bytes": 159448,
-      "sha256": "004575fdbddf2795ec816ddd5cdda11a2cf9b581af01d9a134d76b435af0451a"
+      "bytes": 162946,
+      "sha256": "f30b15d1a8bf49bd0d9bbf52762d78d495d4f3e58184120597c653e08dd017ec"
     },
     {
       "url": "js/audio.js",
       "bytes": 14126,
       "sha256": "22b91454719b3bb17765949d7a10a948919128238ad7f9cd0cb5c82dd328e13d"
+    },
+    {
+      "url": "js/build-tag.js",
+      "bytes": 1272,
+      "sha256": "7e5d7121fb08af012c320585a653befa41c17f304f884ea3205fe91063e5109c"
     },
     {
       "url": "js/caf.js",
@@ -125,18 +130,18 @@
     },
     {
       "url": "js/lyric-render.js",
-      "bytes": 5976,
-      "sha256": "8ba559df5e3ae42a9b8aec1433e3fd130ce13928d03a623a75a95c7be7ecfcb7"
+      "bytes": 9169,
+      "sha256": "2b8984ad3a195357459aa97d992998bc311d121bda63e588d1498c8ac2622942"
     },
     {
       "url": "js/music.js",
-      "bytes": 72472,
-      "sha256": "8997ae848630b472f7420ff009639b32c99592800b5567dcd417004a45acb7a4"
+      "bytes": 87674,
+      "sha256": "d292559e665ced08cd5c03c044a0e9c861ebc82822a000f507c69d73e9740ca1"
     },
     {
       "url": "js/native-backup.js",
-      "bytes": 37742,
-      "sha256": "fdea9e2f7f6887985b26c9fa2c8fb2330d89d08fda0f82d52a2d437104237f3d"
+      "bytes": 41524,
+      "sha256": "c16ba2906979123019a5ed773448d2620e7b1553871a253a64bdc65b96235860"
     },
     {
       "url": "js/notes-bundle.js",
@@ -180,8 +185,8 @@
     },
     {
       "url": "js/storage.js",
-      "bytes": 67335,
-      "sha256": "040953f0ed0ab30ce4af987630ef676a3e02d871471385ac27fa28971bccd9f2"
+      "bytes": 69571,
+      "sha256": "a73beeddb5a40508992a7c6cabf36af15c9b0e58366f7d37eaf273d69d54fb23"
     },
     {
       "url": "js/zip.js",
@@ -195,8 +200,8 @@
     },
     {
       "url": "styles.css",
-      "bytes": 14882,
-      "sha256": "0b35098467b48dbbccb3de479711211fa4efc08c907c602b14a284cc3f5b7464"
+      "bytes": 16623,
+      "sha256": "a5224fc9f7a58cce1ddf4dc444e83507bbf204027464b55bca73828479f08a61"
     },
     {
       "url": "sw.js",

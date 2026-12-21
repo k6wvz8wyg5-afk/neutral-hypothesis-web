@@ -5,6 +5,7 @@
 import { STORAGE_LIMITS, canonicalJSON, validateImportPlanShape } from './storage.js';
 import { convertLPCMCAF, CAFConversionError } from './caf.js';
 import { stripFootnoteMarkers } from './music.js';
+import { prepareLesson } from './music.js';
 
 const MAX_ARCHIVE = Math.min(64 * 1024 * 1024, STORAGE_LIMITS.backupBytes);
 const MAX_HEADER = 32 * 1024 * 1024;
@@ -113,6 +114,7 @@ function lyricEventFields(event, location, issues) {
   if (event.lyric !== undefined) { if (typeof event.lyric === 'string' && event.lyric.length <= 500) out.lyric = event.lyric; else issues.push(`${location}: invalid event lyric dropped.`); }
   if (event.lyricSustain !== undefined) { if (typeof event.lyricSustain === 'boolean') out.lyricSustain = event.lyricSustain; else issues.push(`${location}: invalid event lyric sustain dropped.`); }
   if (event.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(event.lyricAlignment)) out.lyricAlignment = event.lyricAlignment; else issues.push(`${location}: invalid event lyric alignment dropped.`); }
+  if (event.lyricMode !== undefined) { if (['total', 'sounded'].includes(event.lyricMode)) out.lyricMode = event.lyricMode; else issues.push(`${location}: invalid event lyric mode dropped.`); }
   return out;
 }
 function lyricPhraseFields(phrase, eventCount, location, issues) {
@@ -125,6 +127,26 @@ function lyricPhraseFields(phrase, eventCount, location, issues) {
     if (valid) out.lyricBars = bars.map(bar => ({start: bar.start, end: bar.end, text: bar.text, alignment: bar.alignment}));
     else issues.push(`${location}: invalid lyric bars dropped.`);
   }
+  if (phrase.lyricStatus !== undefined) { if (phrase.lyricStatus === 'paired' || phrase.lyricStatus === 'none') out.lyricStatus = phrase.lyricStatus; else issues.push(`${location}: invalid lyric status dropped.`); }
+  if (phrase.lyricSourceText !== undefined) { if (typeof phrase.lyricSourceText === 'string' && phrase.lyricSourceText.length <= 20000) out.lyricSourceText = phrase.lyricSourceText; else issues.push(`${location}: invalid lyric source text dropped.`); }
+  if (phrase.extractedLyricSourceText !== undefined) { if (typeof phrase.extractedLyricSourceText === 'string' && phrase.extractedLyricSourceText.length <= 20000) out.extractedLyricSourceText = phrase.extractedLyricSourceText; else issues.push(`${location}: invalid extracted lyric source text dropped.`); }
+  if (phrase.lyricKey !== undefined) { if (typeof phrase.lyricKey === 'string' && /^lyric-[0-9a-f]{8}-\d+$/.test(phrase.lyricKey)) out.lyricKey = phrase.lyricKey; else issues.push(`${location}: invalid lyric row key dropped.`); }
+  if (phrase.manualLyric !== undefined) { if (typeof phrase.manualLyric === 'string' && phrase.manualLyric.length <= 2000) out.manualLyric = phrase.manualLyric; else issues.push(`${location}: invalid manual lyric dropped.`); }
+  if (phrase.lyricSource !== undefined) { if (phrase.lyricSource === 'manual' && typeof phrase.manualLyric === 'string') out.lyricSource = phrase.lyricSource; else issues.push(`${location}: invalid lyric source dropped.`); }
+  return out;
+}
+// v32f: unaligned song lyric lines and their overflow count for a migrated lesson, derived from its original note text.
+// Lines the lesson validator would reject are dropped and reported, never copied; a derivation failure is reported and leaves both fields absent.
+export function unalignedFromOriginalText(title, originalText, issues, location) {
+  let result;
+  try { result = prepareLesson({ title: String(title ?? ''), sourceText: String(originalText ?? '') }); }
+  catch (error) { issues.push(`${location}: song lyric lines could not be derived from the original note (${String(error?.message ?? error).slice(0, 200)}). Re-prepare the lesson to restore the Song lyrics panel.`); return {}; }
+  const lines = Array.isArray(result.unalignedLyrics) ? result.unalignedLyrics : [];
+  const kept = lines.filter(l => typeof l?.label === 'string' && l.label.length > 0 && l.label.length <= 80 && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400).map(l => ({label: l.label, text: l.text}));
+  if (kept.length < lines.length) issues.push(`${location}: ${lines.length - kept.length} song lyric line(s) exceed the lyric-line limits and were not kept.`);
+  const out = {};
+  if (kept.length) out.unalignedLyrics = kept;
+  if (Number.isInteger(result.unalignedNotShown) && result.unalignedNotShown > 0) out.unalignedLyricsNotShown = result.unalignedNotShown;
   return out;
 }
 export function mapPhrase(phrase, variantID, issues, location) {
@@ -338,8 +360,14 @@ export async function previewNativeBackup(input) {
       const metaBlob = new Blob([metadataBytes], {type: 'application/json'});
       files.push({id: metaFileID, lessonID: id, originalName: 'Native-original-metadata.json', type: metaBlob.type, bytes: metaBlob.size, sha256: metadataSHA256, blob: metaBlob, role: 'preservedNativeMetadata'}); lesson.fileIDs.push(metaFileID);
     }
+    // v32f: the native archive has no unaligned-lyric fields, so the lesson-level lines come from the same rule as a web preparation.
+    Object.assign(lesson, unalignedFromOriginalText(lesson.title, lesson.originalText, issues, location));
     lesson.issues = [...new Set(issues)];
     migrationIssues.push(...lesson.issues);
+    // v32: manual lyrics live on the phrases; keep the lesson-level map so a later re-preparation re-applies them by row key.
+    const manualLyrics = {};
+    for (const phrase of lesson.phrases ?? []) if (phrase.lyricSource === 'manual' && typeof phrase.lyricKey === 'string' && typeof phrase.manualLyric === 'string') manualLyrics[phrase.lyricKey] = phrase.manualLyric;
+    if (Object.keys(manualLyrics).length) lesson.manualLyrics = manualLyrics;
     lessons.push(lesson);
   }
   // A valid zero-lesson backup contains no media but still gets an evidence lesson.

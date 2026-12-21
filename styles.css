@@ -35,6 +35,8 @@ label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{fle
 /* v30: an error toast shows its whole message (no two-line clamp, no overflow clip). Toasts still never take taps (line 25). */
 .toast.error{display:block;-webkit-line-clamp:unset;overflow:visible;max-height:none;overflow-wrap:anywhere}
 
+/* v32e visible build label (fixed bottom-left, above the transport footer). */
+.build-tag{position:fixed;left:8px;bottom:calc(var(--transport-h, 0px) + env(safe-area-inset-bottom) + 4px);margin:0;padding:2px 6px;font-size:.68rem;line-height:1.3;color:#5b5466;background:rgba(245,242,236,.92);border-radius:6px;pointer-events:none;z-index:5;max-width:calc(100vw - 16px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* v31 sahitya (lyric) rows. Only lyric phrases receive these classes; other screens keep the v30 layout. Lyric rows sit inside the tile, under the swara. */
 .note .lyric{display:block;max-width:100%;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:normal;font-size:.7rem;line-height:1.25;color:var(--ink)}
 .note .lyric.sustain{color:var(--muted)}
@@ -50,7 +52,22 @@ label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{fle
 .lyric-seg.is-current .seg-lyric{color:var(--accent);font-weight:600}
 .lyric-tag{display:inline-block;margin-right:6px;font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .lyric-toggle-row{margin:12px 0 0}
+.lyric-toggle{display:inline-flex;align-items:center;min-height:44px}
 .lyrics-hidden .lyric,.lyrics-hidden .seg-lyric{display:none}
 @media(max-width:500px){.lyric-notes .note{padding:6px 2px}.lyric-notes .note small{font-size:.6rem}}
 @media(min-width:501px) and (max-width:699px){.lyric-notes .seg-tiles{gap:6px}.lyric-notes .note{flex-basis:calc((100% - 42px)/8)}}
 @media(min-width:700px){.lyric-notes .seg-tiles{gap:10px}.lyric-notes .note{flex-basis:calc((100% - 90px)/10)}}
+
+/* v32e: lyric status, unaligned lyric panel, manual lyric control and visible build label. Tap targets are at least 44px. */
+.lyric-status{margin:8px 0 0;font-size:.88rem;line-height:1.4;overflow-wrap:anywhere}
+.unaligned-lyrics,.manual-lyric{margin:12px 0 0;border:1px solid var(--line, #d9d2c4);border-radius:10px;padding:8px 12px;background:#fffdf8}
+.unaligned-lyrics summary,.manual-lyric summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.unaligned-list{list-style:none;margin:6px 0 0;padding:0}
+.unaligned-list li{margin:0 0 6px;font-size:.9rem;line-height:1.4;overflow-wrap:anywhere}
+.manual-lyric-form{display:grid;gap:8px;margin-top:6px}
+.manual-lyric-form input{width:100%;box-sizing:border-box;min-height:44px;font-size:16px;padding:8px 10px}
+.manual-lyric-form .button-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.manual-lyric-form .button-row button{min-height:44px;min-width:44px}
+.manual-lyric-form small,.manual-lyric small{font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
+.error-text{margin:0;color:#8a1c1c;font-weight:600;font-size:.88rem;overflow-wrap:anywhere}
+#manual-lyric-note{margin:8px 0 0;font-size:.85rem;overflow-wrap:anywhere}

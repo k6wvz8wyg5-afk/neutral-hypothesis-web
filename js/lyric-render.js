@@ -1,5 +1,6 @@
 // v31 sahitya (lyric) rendering. Pure helpers: they return markup strings and never touch the DOM.
 // A phrase without lyric data produces exactly the v30 markup, so non-lyric screens are unchanged.
+import { LYRIC_NONE_STATUS_TEXT } from './music.js';
 const SUSTAIN_MARK = '–';
 const BLANK_LYRIC = Object.freeze({ html: '<i class="lyric blank" aria-hidden="true"></i>', aria: '' });
 
@@ -88,4 +89,30 @@ export function notesClass(phrase, shown = true) {
 export function lyricToggleMarkup(phrase, shown = true) {
   if (!hasPhraseLyrics(phrase)) return '';
   return `<div class="lyric-toggle-row" id="lyric-toggle-row"><label class="lyric-toggle"><input type="checkbox" id="show-lyrics"${shown ? ' checked' : ''}> Show lyrics</label></div>`;
+}
+
+// v32e: one-line status for a song phrase with no lyric. Derived from the phrase's lyric data at render time (not from the stored lyricStatus
+// field), so combined phrases and phrases shown by whole-song playback report the same state. Other screens get nothing.
+export function lyricStatusMarkup(phrase) {
+  if (!phrase || phrase.activity !== 'song' || hasPhraseLyrics(phrase)) return '';
+  return `<p class="quiet lyric-status" id="lyric-status" role="status">${LYRIC_NONE_STATUS_TEXT}</p>`;
+}
+
+// v32e: song-level unaligned lyric lines (only lines under a recognised section label). Never attached to notes.
+export function unalignedPanelMarkup(lesson, esc) {
+  const lines = Array.isArray(lesson?.unalignedLyrics) ? lesson.unalignedLyrics : [];
+  if (!lines.length) return '';
+  const notShown = Number.isInteger(lesson.unalignedLyricsNotShown) && lesson.unalignedLyricsNotShown > 0 ? `<p class="quiet small-spacer" id="unaligned-more">${lesson.unalignedLyricsNotShown} more not shown.</p>` : '';
+  const items = lines.map(line => `<li><span class="lyric-tag">${esc(line.label)}</span> <span class="lyric-text">${esc(line.text)}</span></li>`).join('');
+  return `<details class="unaligned-lyrics"><summary>Song lyrics (unaligned from note)</summary><p class="quiet small-spacer">These lines are not attached to any note. They are shown under their section label only.</p><ul class="unaligned-list">${items}</ul>${notShown}</details>`;
+}
+
+// v32e: manual lyric control for one song row. Combined phrases (no lyricKey) get a one-line note instead of the form.
+// error is {phraseId, reason} from the last rejected save; it is shown only for the phrase it belongs to.
+export function manualLyricMarkup(phrase, esc, error = null) {
+  if (!phrase || phrase.activity !== 'song') return '';
+  if (phrase.lyricKey === undefined) return '<p class="quiet small-spacer" id="manual-lyric-note">Manual lyrics apply to one song row. This combined phrase shows its rows’ lyrics; choose a single row to add or edit lyrics.</p>';
+  const shownError = error && error.phraseId === phrase.id ? error.reason : null;
+  const clear = phrase.lyricSource === 'manual' ? `<button type="button" class="text-button" id="clear-manual-lyric" data-phrase-id="${esc(phrase.id)}">Remove manual lyric</button>` : '';
+  return `<details class="manual-lyric"${shownError ? ' open' : ''}><summary>Add / edit lyrics for this phrase</summary><form id="manual-lyric-form" class="manual-lyric-form" data-phrase-id="${esc(phrase.id)}"><div class="field"><label for="manual-lyric-text">Lyric syllables for this row</label><input id="manual-lyric-text" type="text" autocomplete="off" value="${esc(phrase.manualLyric ?? '')}" aria-describedby="manual-lyric-help"><small id="manual-lyric-help">Separate syllables with spaces or hyphens. Use one syllable per sounded swara, or one per tile when the row has sustains.</small></div>${shownError ? `<p class="error-text" id="manual-lyric-error" role="alert">${esc(shownError)}</p>` : ''}<div class="button-row"><button type="submit" class="text-button" id="save-manual-lyric">Save lyric</button>${clear}</div></form></details>`;
 }

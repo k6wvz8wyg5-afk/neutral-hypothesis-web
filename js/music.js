@@ -88,7 +88,7 @@ export function stripFootnoteMarkers(text) {
   return removed ? cleaned.trim() : text;
 }
 // Reading version recorded with each saved reading. Bump when the reader, parser or footnote/notation normalization changes.
-export const READING_PARSER_VERSION = 'zipux-v31-2026-12-20';
+export const READING_PARSER_VERSION = 'zipux-v32-2026-12-20';
 // Lines that are scale/metadata, attachment or image-embed text, notation rows, or section headings: never a default title.
 function isNonTitleLine(line, { filename = false } = {}) {
   const text = String(line).trim();
@@ -306,67 +306,225 @@ function containsUnsupportedLatinSyllables(text) {
   const syllable = /^(?:sa|saa|ri|re|ga|ma|pa|da|dha|ni)(?:[123₁₂₃])?(?:['′’.]*)(?::\d+(?:\/\d+)?)?$/i;
   return tokens.length > 0 && tokens.some(t => syllable.test(t)) && tokens.every(t => syllable.test(t) || /^[;,_-]$/.test(t));
 }
-// Sahitya (lyric) rows, paired under a song swara row. A lyric row is the line directly below the swara row. Its words are
-// syllables; a hyphen joins syllables that sit on separate notes; a bare -, — or , is a sustain marker that continues the
-// previous syllable. Notation, headings, metadata and sentence punctuation are never lyric rows.
-const SAHITYA_SUSTAIN = /^(?:-|—|–|,)$/;
+// Sahitya (lyric) rows, paired under a song swara row (v32). A lyric row is the next non-blank line below the swara row; at most one blank
+// line and any number of marker lines (tala/beat labels, bracketed or parenthesised labels, pipes only, digit-only counts) may sit between
+// them. Its words are syllables: a hyphen joins syllables that sit on separate notes (sa-hi-tya is three syllables). A bare -, —, – or ,
+// or ; is a sustain marker that continues the previous syllable. Notation, headings, metadata and sentence punctuation are never lyric rows.
+// Text is normalised to NFC for matching; combining marks and diacritics are kept.
+const SAHITYA_SUSTAIN = /^(?:-|—|–|,|;)$/;
+// Sustain tokens in a swara row. ';' and '_' are explicit rests in a swara row, not sustains.
+const SWARA_SUSTAIN = /^[-,]$/;
 const SAHITYA_WORD = /^-?[\p{L}\p{M}'’]+(?:-+[\p{L}\p{M}'’]+)*-?$/u;
 const sahityaRowText = text => stripFootnoteMarkers(String(text ?? '')).normalize('NFC').trim();
 function isSahityaRow(text) {
   const row = sahityaRowText(text);
-  if (!row || /[:：=＝.!?;()\[\]{}]/.test(row) || row.startsWith('#')) return false;
+  if (!row || /[:：=＝.!?()\[\]{}]/.test(row) || row.startsWith('#')) return false;
   if (heading(row) || looksLikeNotation(row) || containsUnsupportedNotation(row) || containsUnsupportedLatinSyllables(row)) return false;
   const tokens = row.replaceAll('|', ' ').split(/\s+/).filter(Boolean);
   return tokens.some(t => /\p{L}/u.test(t)) && tokens.every(t => SAHITYA_SUSTAIN.test(t) || SAHITYA_WORD.test(t));
 }
-// Pairs a sahitya row with the swara row above it, bar by bar. Bars are the segments between | and ||; both rows must have the same
-// number of bars, or the row stays unpaired. In a bar, a pitch slot takes one syllable (each hyphen-separated piece is one syllable)
-// and a sustain slot (-, —, ,) takes one continuation marker, position by position; the first slot must be a pitch. A bar that meets
-// this exactly is note-aligned: its events carry lyric/lyricSustain. Any other bar keeps its lyric text as bar-aligned text (a
-// one-bar row is phrase-aligned). Pitches, durations and event kinds are never changed. Returns null when the pairing is unclear.
-function pairSahitya(swaraRow, events, lyricRow) {
-  if (!isSahityaRow(lyricRow)) return null;
+// v32f: typed manual lyrics may use swara-named syllables (for example 'ma ni'). The pairing path keeps the notation guard, because a
+// lowercase swara row beneath a song row is indistinguishable from such syllables; the explicit manual entry is the user's own choice.
+function isManualSahityaRow(text) {
+  const row = sahityaRowText(text);
+  if (!row || /[:：=＝.!?()\[\]{}]/.test(row) || row.startsWith('#')) return false;
+  if (heading(row) || containsUnsupportedNotation(row)) return false;
+  const tokens = row.replaceAll('|', ' ').split(/\s+/).filter(Boolean);
+  return tokens.some(t => /\p{L}/u.test(t)) && tokens.every(t => SAHITYA_SUSTAIN.test(t) || SAHITYA_WORD.test(t));
+}
+const LYRIC_MARKER_WORDS = new Set(['tala', 'talam', 'beat', 'beats', 'aksharam', 'aksharams', 'laghu', 'druta', 'anudhrutam', 'arudhi']);
+// A marker line may sit between a swara row and its lyric row: pipes only, a bracketed or parenthesised label, or tokens that are all
+// digits, + or o/0 counts or tala/beat words. Such a line is never a lyric row and never a notation row.
+function isLyricMarkerLine(text) {
+  const t = sahityaRowText(text);
+  if (!t || t.length > 80) return false;
+  if (/^[|\s]+$/.test(t) || /^\[[^[\]]*\]$/.test(t) || /^\([^()]*\)$/.test(t)) return true;
+  const tokens = t.replaceAll('|', ' ').split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every(token => /^(?:\d+|\+|[oO0])$/.test(token) || LYRIC_MARKER_WORDS.has(token.toLowerCase()));
+}
+// The lyric row for the song swara row at `index`: the next non-blank line after at most one blank line and any marker lines.
+// Returns null when that line is not a lyric row. `gap` lists the blank and marker lines consumed with it.
+function findLyricRow(lines, index) {
+  const gap = [];
+  let blanks = 0;
+  for (let j = index + 1; j < lines.length; j++) {
+    const text = String(lines[j] ?? '').trim();
+    if (!text) { blanks += 1; if (blanks > 1) return null; gap.push(j); continue; }
+    if (isLyricMarkerLine(text)) { gap.push(j); continue; }
+    return isSahityaRow(text) ? { lyricIndex: j, gap } : null;
+  }
+  return null;
+}
+// Lyric units of one segment: a sustain token, or one syllable per hyphen-separated piece.
+function lyricUnits(segment) {
+  return segment.split(/\s+/).filter(Boolean).flatMap(token => SAHITYA_SUSTAIN.test(token) ? [{ sustain: true }] : token.split('-').filter(Boolean).map(text => ({ sustain: false, text })));
+}
+// Slot kinds of one swara segment: pitch, sustain (- or ,) or rest (_ or ;). Expression marks (~...) are not slots.
+function swaraKinds(segment) {
+  return notationTokens(segment).filter(t => !t.startsWith('~')).map(t => SWARA_SUSTAIN.test(t) ? 'sustain' : /^[_;]$/.test(t) ? 'rest' : 'pitch');
+}
+function eventsMatchKinds(events, start, kinds) {
+  return kinds.every((k, i) => k === 'pitch' ? events[start + i]?.kind === 'pitch' : events[start + i]?.kind === 'rest');
+}
+// Tile assignment for one segment (a bar, or a whole row). Returns {mode, tiles} with one entry per slot (a text, {sustain: true} or null), or null.
+// 'total': lyric units equal all slots one-to-one; a pitch slot takes a syllable, a sustain slot takes a sustain marker; the first slot is a pitch.
+// 'sounded': syllables equal the sounded (pitch) slots; a sustain slot continues the syllable before it when no rest intervenes.
+function matchTiles(kinds, units) {
+  if (kinds.length && units.length === kinds.length && kinds[0] === 'pitch' && kinds.every((k, i) => k === 'pitch' ? !units[i].sustain : k === 'sustain' ? units[i].sustain : false)) {
+    return { mode: 'total', tiles: kinds.map((k, i) => k === 'pitch' ? { text: units[i].text } : { sustain: true }) };
+  }
+  const pitches = kinds.filter(k => k === 'pitch').length;
+  const syllables = units.filter(u => !u.sustain);
+  if (!pitches || syllables.length !== pitches) return null;
+  let next = 0, open = false;
+  const tiles = kinds.map(k => {
+    if (k === 'pitch') { open = true; return { text: syllables[next++].text }; }
+    if (k === 'sustain' && open) return { sustain: true };
+    open = false;
+    return null;
+  });
+  return { mode: 'sounded', tiles };
+}
+// Writes the matched tiles onto the events of one segment. Pitches, durations and event kinds are never changed.
+function applyTiles(events, start, kinds, tiles, mode) {
+  kinds.forEach((_, i) => {
+    const tile = tiles[i];
+    if (!tile) return;
+    const event = events[start + i];
+    if (tile.sustain) event.lyricSustain = true; else event.lyric = tile.text;
+    event.lyricAlignment = 'note';
+    event.lyricMode = mode;
+  });
+}
+// Pairs one lyric row with the swara row above it. Bar counts equal: each bar is matched on its own (note-aligned when it matches, otherwise
+// bar-aligned text for that bar, or phrase-aligned for a one-bar row). Bar counts differ or only one side has bars: the whole row is matched
+// as one segment (total, then sounded), else the whole lyric text is phrase-aligned across all events. A row is never dropped, and unequal
+// bar counts are never matched bar by bar. Writes events only for note-aligned tiles.
+function pairLyricRow(swaraRow, events, lyricRow, manual = false) {
+  if (!events.length || !(manual ? isManualSahityaRow(lyricRow) : isSahityaRow(lyricRow))) return null;
   const lyric = sahityaRowText(lyricRow);
   const swaraBars = String(swaraRow).split('|').map(s => s.trim()).filter(Boolean);
   const lyricBars = lyric.split('|').map(s => s.trim()).filter(Boolean);
-  if (!swaraBars.length || swaraBars.length !== lyricBars.length) return null;
-  const plan = [];
-  let cursor = 0;
-  for (let b = 0; b < swaraBars.length; b++) {
-    const slots = notationTokens(swaraBars[b]).filter(t => !t.startsWith('~'));
-    if (!slots.length) return null;
-    const start = cursor, end = cursor + slots.length;
-    if (end > events.length) return null;
-    const kinds = slots.map(t => SAHITYA_SUSTAIN.test(t) ? 'sustain' : /^[_;]$/.test(t) ? 'rest' : 'pitch');
-    const units = lyricBars[b].split(/\s+/).flatMap(t => SAHITYA_SUSTAIN.test(t) ? [{ sustain: true }] : t.split('-').filter(Boolean).map(text => ({ sustain: false, text })));
-    const clean = units.length === slots.length && kinds[0] === 'pitch'
-      && kinds.every((k, i) => k === 'pitch' ? !units[i].sustain : k === 'sustain' && units[i].sustain)
-      && events.slice(start, end).every((ev, i) => kinds[i] === 'pitch' ? ev.kind === 'pitch' : ev.kind === 'rest');
-    plan.push({ start, end, text: lyricBars[b], clean, kinds, units });
-    cursor = end;
-  }
-  if (cursor !== events.length) return null;
-  const bars = plan.map(p => ({ start: p.start, end: p.end, text: p.text, alignment: p.clean ? 'note' : (plan.length === 1 ? 'phrase' : 'bar') }));
-  for (const p of plan) {
-    if (!p.clean) continue;
-    p.kinds.forEach((k, i) => {
-      const event = events[p.start + i];
-      if (k === 'pitch') event.lyric = p.units[i].text; else event.lyricSustain = true;
-      event.lyricAlignment = 'note';
+  const plainText = lyricBars.join(' ');
+  const phraseFallback = () => ({ lyricText: plainText, lyricBars: [{ start: 0, end: events.length, text: plainText, alignment: 'phrase' }], lyricAlignment: 'phrase', lyricInput: lyric });
+  if (!swaraBars.length || !lyricBars.length) return phraseFallback();
+  const slots = swaraBars.map(swaraKinds);
+  const slotCount = slots.reduce((n, k) => n + k.length, 0);
+  if (swaraBars.length === lyricBars.length && slots.every(k => k.length) && slotCount === events.length) {
+    let cursor = 0;
+    const plan = slots.map((kinds, b) => {
+      const start = cursor;
+      cursor += kinds.length;
+      const match = eventsMatchKinds(events, start, kinds) ? matchTiles(kinds, lyricUnits(lyricBars[b])) : null;
+      return { start, end: cursor, text: lyricBars[b], kinds, match };
     });
+    for (const p of plan) if (p.match) applyTiles(events, p.start, p.kinds, p.match.tiles, p.match.mode);
+    const bars = plan.map(p => ({ start: p.start, end: p.end, text: p.text, alignment: p.match ? 'note' : (plan.length === 1 ? 'phrase' : 'bar') }));
+    return { lyricText: plainText, lyricBars: bars, lyricAlignment: bars.every(b => b.alignment === 'note') ? 'note' : (bars.length === 1 ? bars[0].alignment : 'bar'), lyricInput: lyric };
   }
-  return { lyricText: lyricBars.join(' '), lyricBars: bars, lyricAlignment: bars.every(b => b.alignment === 'note') ? 'note' : (bars.length === 1 ? bars[0].alignment : 'bar') };
+  const allKinds = slots.flat();
+  if (allKinds.length && allKinds.length === events.length && eventsMatchKinds(events, 0, allKinds)) {
+    const match = matchTiles(allKinds, lyricUnits(lyric.replaceAll('|', ' ')));
+    if (match) {
+      applyTiles(events, 0, allKinds, match.tiles, match.mode);
+      return { lyricText: plainText, lyricBars: [{ start: 0, end: events.length, text: plainText, alignment: 'note' }], lyricAlignment: 'note', lyricInput: lyric };
+    }
+  }
+  return phraseFallback();
 }
-// Conservative phrase-level fallback. A lyric row directly below a song swara row that has more than one bar, and which has no bar
-// separators at all, is attached as one phrase-level text. Its syllables are not split per note or per bar, because the source does
-// not map them. Any row with separators that does not match the bar count stays unpaired.
-function pairPhraseSahitya(swaraRow, events, lyricRow) {
-  if (lyricRow === undefined || !isSahityaRow(lyricRow)) return null;
-  const lyric = sahityaRowText(lyricRow);
-  if (lyric.includes('|')) return null;
-  const swaraBars = String(swaraRow).split('|').map(s => s.trim()).filter(Boolean);
-  if (swaraBars.length < 2 || !events.length) return null;
-  return { lyricText: lyric, lyricBars: [{ start: 0, end: events.length, text: lyric, alignment: 'phrase' }], lyricAlignment: 'phrase' };
+// Pairs the lyric row below the song swara row at `index`. A wrapped continuation (the next line, with no blank between) is joined only when
+// the joined text yields more note-aligned tiles than the first line alone; otherwise it is counted as unpaired and not attached.
+// Writes events only for the chosen pairing. Returns the phrase fields (or null), the consumed line indices and the unpaired count.
+function pairSahityaBelow(swaraRow, events, lines, index) {
+  const look = findLyricRow(lines, index);
+  if (!look) return { sahitya: null, consumed: [], unpaired: 0 };
+  const trial = text => {
+    const copy = events.map(e => ({ ...e }));
+    pairLyricRow(swaraRow, copy, text);
+    return copy.filter(e => e.lyricAlignment === 'note').length;
+  };
+  let text = lines[look.lyricIndex];
+  const consumed = [...look.gap, look.lyricIndex];
+  let unpaired = 0;
+  const next = look.lyricIndex + 1;
+  if (next < lines.length && isSahityaRow(lines[next]) && !isLyricMarkerLine(lines[next])) {
+    if (trial(`${text} ${lines[next]}`) > trial(text)) { text = `${text} ${lines[next]}`; consumed.push(next); }
+    else unpaired += 1;
+  }
+  return { sahitya: pairLyricRow(swaraRow, events, text), consumed, unpaired };
+}
+// v32c helpers. Status text for the UI, section labels for unaligned lyrics, and manual lyrics for one song row.
+export const LYRIC_NONE_STATUS_TEXT = 'No paired lyric lines found in this notation source';
+const SECTION_LABELS = [[/^pallavi$/, 'Pallavi'], [/^anu ?pallavi$/, 'Anupallavi'], [/^(?:charanam|caranam|charana)$/, 'Charanam'], [/^(?:sahityam|sahithyam|sahitya)$/, 'Sahityam'], [/^lyrics?$/, 'Lyrics']];
+// A recognised lyric section label (case, diacritic and trailing colon insensitive), or null.
+function sectionLabelOf(line) {
+  const t = String(line ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s*\(\s*lyrics?\s*\)\s*$/, '').replace(/\s*[:：]\s*$/, '').replace(/\s+/g, ' ').trim();
+  const hit = SECTION_LABELS.find(([pattern]) => pattern.test(t));
+  return hit ? hit[1] : null;
+}
+// Short, stable, non-reversible key part (FNV-1a, 32 bits). Stored keys hold no note text.
+function shortHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+const LYRIC_EVENT_FIELDS = ['lyric', 'lyricSustain', 'lyricAlignment', 'lyricMode'];
+const withoutLyricFields = events => events.map(event => { const copy = { ...event }; for (const key of LYRIC_EVENT_FIELDS) delete copy[key]; return copy; });
+// Lyric fields for one song row and one lyric line, computed on copies of the events. Null when the text is not a lyric row.
+function lyricFieldsFor(phrase, lyricText, manual = false) {
+  const events = withoutLyricFields(phrase.events);
+  const fields = pairLyricRow(phrase.originalNotation, events, lyricText, manual);
+  return fields ? { ...fields, events } : null;
+}
+// Replaces the lyric of one single song row with typed text, using the same tile, sounded, bar and phrase rules as extracted lyrics.
+// Returns {ok, phrase} with a new phrase object, or {ok:false, reason}. The extracted source row is kept so clearManualLyric can restore it.
+export function applyManualLyric(phrase, text) {
+  if (!phrase || phrase.activity !== 'song' || typeof phrase.originalNotation !== 'string' || phrase.originalNotation.includes('\n')) return { ok: false, reason: 'Manual lyrics apply to one song notation row.' };
+  if (typeof text !== 'string' || text.length > 2000) return { ok: false, reason: 'Lyric text must be at most 2000 characters.' };
+  const lyric = sahityaRowText(text);
+  if (!lyric) return { ok: false, reason: 'Enter syllables for this row, or clear the manual lyric.' };
+  if (!isManualSahityaRow(lyric)) return { ok: false, reason: 'Use words or syllables separated by spaces or hyphens; numbers, notation and punctuation are not lyric syllables.' };
+  const fields = lyricFieldsFor(phrase, lyric, true);
+  if (!fields) return { ok: false, reason: 'This text could not be aligned to the row.' };
+  const previous = phrase.lyricSource === 'manual' ? phrase.extractedLyricSourceText : phrase.lyricSourceText;
+  const next = { ...phrase, events: fields.events, lyricText: fields.lyricText, lyricBars: fields.lyricBars, lyricAlignment: fields.lyricAlignment, lyricStatus: 'paired', lyricSource: 'manual', manualLyric: lyric, lyricSourceText: lyric };
+  if (previous === undefined) delete next.extractedLyricSourceText; else next.extractedLyricSourceText = previous;
+  return { ok: true, phrase: next };
+}
+// Removes the manual lyric and restores the extracted lyric of the row (none when the row had no extracted lyric). Other phrases are returned unchanged.
+export function clearManualLyric(phrase) {
+  if (!phrase || phrase.lyricSource !== 'manual') return phrase;
+  const { manualLyric, lyricSource, extractedLyricSourceText, lyricSourceText, lyricText, lyricBars, lyricAlignment, lyricStatus, ...rest } = phrase;
+  const base = { ...rest, events: withoutLyricFields(phrase.events), lyricStatus: 'none' };
+  if (extractedLyricSourceText === undefined) return base;
+  const fields = lyricFieldsFor(base, extractedLyricSourceText);
+  if (!fields) return base;
+  return { ...base, events: fields.events, lyricText: fields.lyricText, lyricBars: fields.lyricBars, lyricAlignment: fields.lyricAlignment, lyricStatus: 'paired', lyricSourceText: extractedLyricSourceText };
+}
+// v32f: a combined phrase (song, alapana or kalpana rows of one document, joined by newlines) is built from its rows at preparation time.
+// After one row's manual lyric is saved or cleared, copy that row state into the combined phrase in lockstep, using the same offsets and
+// lyric-bar/alignment rules as prepareLesson. Returns a new array; a combined phrase whose rows no longer match is returned unchanged.
+const isCombinedSongPhrase = p => Boolean(p) && typeof p.originalNotation === 'string' && p.originalNotation.includes('\n') && ['song', 'alapana', 'kalpanaSwara'].includes(p.activity) && typeof p.document === 'string';
+export function refreshCombinedLyrics(phrases) {
+  return phrases.map(combined => {
+    if (!isCombinedSongPhrase(combined)) return combined;
+    const lines = combined.originalNotation.split('\n');
+    const rows = phrases.filter(p => p && p !== combined && !isCombinedSongPhrase(p) && p.activity === combined.activity && p.document === combined.document);
+    if (rows.length !== lines.length || rows.some((row, i) => row.originalNotation !== lines[i])) return combined;
+    if (rows.reduce((n, row) => n + row.events.length, 0) !== combined.events.length) return combined;
+    const events = combined.events.map(event => { const copy = { ...event }; for (const key of LYRIC_EVENT_FIELDS) delete copy[key]; return copy; });
+    const lyricBars = [];
+    let offset = 0;
+    for (const row of rows) {
+      row.events.forEach((event, j) => { for (const key of LYRIC_EVENT_FIELDS) if (event[key] !== undefined) events[offset + j][key] = event[key]; });
+      for (const bar of row.lyricBars ?? []) lyricBars.push({ ...bar, start: bar.start + offset, end: bar.end + offset });
+      offset += row.events.length;
+    }
+    const next = { ...combined, events };
+    delete next.lyricBars; delete next.lyricAlignment;
+    if (lyricBars.length) { next.lyricBars = lyricBars; next.lyricAlignment = new Set(lyricBars.map(b => b.alignment)).size === 1 ? lyricBars[0].alignment : 'bar'; }
+    return next;
+  });
 }
 export function parseNotation(text, profile = null, { sourceConvention = true } = {}) {
   const tokens = notationTokens(text), events = [], issues = [];
@@ -566,7 +724,7 @@ function boundedIssues(issues) {
   const beginning = unique.slice(0, 239), ending = unique.slice(-16);
   return [...beginning, `${unique.length - beginning.length - ending.length} additional preparation notices are omitted from this summary. Original source is retained; complete coverage is not established.`, ...ending];
 }
-export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true } = {}, catalog = []) {
+export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true, manualLyrics = undefined } = {}, catalog = []) {
   title = stripFootnoteMarkers(title);
   if (typeof title !== 'string' || !title.trim()) throw new Error('Enter a song title.');
   if (typeof sourceText !== 'string' || new TextEncoder().encode(sourceText).length > 2_000_000) throw new Error('Prepare up to 2 MB of extracted text at a time; original files remain retained.');
@@ -608,8 +766,14 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
     return false;
   };
+  const consumed = new Set();
+  // v32c: the lyric section label in force for the following lines, and non-notation lines that may become unaligned lyric.
+  let lyricLabel = null;
+  const unalignedCandidates = [];
   for (let index = 0; index < lines.length; index++) {
+    if (consumed.has(index)) continue;
     let line = lines[index].trim(); if (!line) continue;
+    const sectionLabel = sectionLabelOf(line); if (sectionLabel) lyricLabel = sectionLabel;
     // Plain Notes/Markdown dividers carry no pitches; retain them in original text
     // without classifying the source activity as invalid musical notation.
     if (/^(?:-\s*){3,}$|^(?:_\s*){3,}$/.test(line)) continue;
@@ -619,7 +783,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
       hasSourceHeader = true;
       if (f.value !== currentPhysicalSource) {
         currentPhysicalSource = f.value; currentLogicalSource = null; currentImportedPage = null;
-        currentBPM = originalBPM; unclassified = false;
+        currentBPM = originalBPM; unclassified = false; if (!sectionLabel) lyricLabel = null;
         // Content headings in this file win over the filename; the filename is a weak fallback only when the file has none.
         const contentHeading = fileHasContentHeading(index, currentPhysicalSource);
         activity = contentHeading ? 'song' : /alapana/i.test(currentPhysicalSource) ? 'alapana' : /kalpana/i.test(currentPhysicalSource) ? 'kalpanaSwara' : 'song';
@@ -640,6 +804,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
     if (f && ['source', 'document', 'file'].includes(f.key) && currentPhysicalSource !== null) {
       if (!f.value) { issues.push(`${currentPhysicalSource}: logical source credit is blank; physical file identity and clock remain unchanged.`); continue; }
+      if (currentLogicalSource !== f.value && !sectionLabel) lyricLabel = null;
       currentLogicalSource = f.value;
       document = physicalDocumentKey(); source = physicalSourceCredit();
       // Internal source/teacher credits label the original material; they cannot
@@ -649,7 +814,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (f && ['source', 'document', 'file'].includes(f.key) && f.value) {
       source = f.value; const nextDocument = source.replace(/\s*(?:\(page\s+\d+\)|·\s*page\s+\d+)\s*$/i, ''); hasSourceHeader = true;
       if (nextDocument !== document) {
-        document = nextDocument; currentBPM = originalBPM; unclassified = false;
+        document = nextDocument; currentBPM = originalBPM; unclassified = false; if (!sectionLabel) lyricLabel = null;
         const contentHeading = fileHasContentHeading(index, document);
         activity = contentHeading ? 'song' : /alapana/i.test(document) ? 'alapana' : /kalpana/i.test(document) ? 'kalpanaSwara' : 'song'; section = activity === 'song' ? title.trim() : activity === 'alapana' ? 'Alapana' : 'Kalpana swaram'; filenameHint = !contentHeading && activity !== 'song';
       }
@@ -663,7 +828,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
     const h = heading(line);
     if (h) {
-      activity = h.activity; section = h.title; filenameHint = false; unclassified = false;
+      activity = h.activity; section = h.title; filenameHint = false; unclassified = false; if (!sectionLabel) lyricLabel = null;
       if (!h.inline) continue;
       line = h.inline;
       if (!looksLikeNotation(line) && !containsUnsupportedNotation(line) && !containsUnsupportedLatinSyllables(line)) {
@@ -678,9 +843,14 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
     if (/^[?_.\-\s]+$/.test(line) && line.includes('?')) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: unresolved notation placeholder; no generated substitute.`); continue; }
     if (/^-\s+/.test(line) && looksLikeNotation(line)) issues.push(`${source}, line ${index + 1}: leading hyphen may be a Notes list marker or a source rest. It is retained as a one-beat silent gap under this import convention; review the source timing before relying on it.`);
-    if (containsUnsupportedLatinSyllables(line)) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: Latin swara syllables need explicit numbered notation review; no variant or generated substitute was inferred.`); continue; }
-    if (containsUnsupportedNotation(line)) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: non-Latin swaras or dotted register notation needs explicit transliteration; no register was guessed.`); continue; }
-    if (!looksLikeNotation(line)) continue;
+    if (containsUnsupportedLatinSyllables(line)) { if (activity === 'song' && !unclassified && lyricLabel) unalignedCandidates.push({ index, label: lyricLabel, text: line }); blocked.add(activity); issues.push(`${source}, line ${index + 1}: Latin swara syllables need explicit numbered notation review; no variant or generated substitute was inferred.`); continue; }
+    if (containsUnsupportedNotation(line)) { if (activity === 'song' && !unclassified && lyricLabel) unalignedCandidates.push({ index, label: lyricLabel, text: line }); blocked.add(activity); issues.push(`${source}, line ${index + 1}: non-Latin swaras or dotted register notation needs explicit transliteration; no register was guessed.`); continue; }
+    if (!looksLikeNotation(line)) {
+      // Non-notation lines are unaligned-lyric candidates for song rows only. A section label line is not lyric text.
+      if (activity === 'song' && !unclassified && !sectionLabelOf(line)) unalignedCandidates.push({ index, label: lyricLabel, text: line });
+      continue;
+    }
+    // v32g: the section label stays in effect for the lines that follow its notation rows; a new label line replaces it (line 776).
     if (unclassified) { issues.push(`${source}, line ${index + 1}: notation retained under an unknown heading; not assigned.`); continue; }
     if (phrases.length >= 256) { issues.push('More than 256 source rows; remaining source retained without partial coverage.'); blocked.add(activity); continue; }
     const tokens = notationTokens(line);
@@ -691,12 +861,43 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (result.events.some(e => e.expressions?.length)) issues.push(`${source}, line ${index + 1}: original expression marks retained; plain playback does not interpret them.`);
     if (filenameHint) issues.push(`${source}: activity label is provisional from the filename; check the actual heading.`);
     if (settings.range && result.events.some(e => e.kind === 'pitch' && (frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1]))) issues.push(`${source}, line ${index + 1}: source register extends outside preferred range; original notes were retained.`);
-    const sahitya = activity === 'song' ? (pairSahitya(line, result.events, lines[index + 1]) ?? pairPhraseSahitya(line, result.events, lines[index + 1])) : null;
-    // A lyric-like row under a song swara row that could not be paired is counted, never attached.
-    if (activity === 'song' && !sahitya && lines[index + 1] !== undefined && isSahityaRow(lines[index + 1])) sahityaUnpaired += 1;
-    phrases.push(createPhrase(`${section} · line ${index + 1}`, activity, result.events, { document, ...(currentPhysicalSource === null ? {} : { physicalSource: currentPhysicalSource, logicalSource: currentLogicalSource, sourcePage: currentImportedPage, documentTitle: physicalDocumentTitle() }), bpm: currentBPM, freeTime: activity === 'alapana', ...(sahitya ? { lyricText: sahitya.lyricText, lyricAlignment: sahitya.lyricAlignment, lyricBars: sahitya.lyricBars } : {}), originalNotation: line, source: `${source} | line ${index + 1} | ${filenameHint ? 'Provisional filename classification. ' : ''}One beat per unmarked token; semicolon/comma/hyphen are source gaps. Nominal pitch draft, not performance transcription.` }));
-    // The paired sahitya row is consumed by the swara row above it; it is never read as a separate row.
-    if (sahitya) index += 1;
+    // Lyric rows (and the blank or marker lines before them) under a song swara row are consumed by that row; a lyric-like line that is not joined is counted, never attached.
+    const { sahitya, consumed: lyricLines, unpaired } = activity === 'song' ? pairSahityaBelow(line, result.events, lines, index) : { sahitya: null, consumed: [], unpaired: 0 };
+    sahityaUnpaired += unpaired;
+    for (const c of lyricLines) consumed.add(c);
+    phrases.push(createPhrase(`${section} · line ${index + 1}`, activity, result.events, { document, ...(currentPhysicalSource === null ? {} : { physicalSource: currentPhysicalSource, logicalSource: currentLogicalSource, sourcePage: currentImportedPage, documentTitle: physicalDocumentTitle() }), bpm: currentBPM, freeTime: activity === 'alapana', ...(sahitya ? { lyricText: sahitya.lyricText, lyricAlignment: sahitya.lyricAlignment, lyricBars: sahitya.lyricBars, lyricSourceText: sahitya.lyricInput } : {}), ...(activity === 'song' ? { lyricStatus: sahitya ? 'paired' : 'none' } : {}), originalNotation: line, source: `${source} | line ${index + 1} | ${filenameHint ? 'Provisional filename classification. ' : ''}One beat per unmarked token; semicolon/comma/hyphen are source gaps. Nominal pitch draft, not performance transcription.` }));
+  }
+  // Unaligned lyric lines of this song: lines under a recognised section label, or lyric-like lines that were not paired. Never attached to events.
+  // v32e: only lines under a recognised section label are surfaced. Unlabelled prose is counted internally (unlabelledLyricCount) and never returned as lyric text.
+  const unalignedLyrics = [];
+  let unlabelledLyricCount = 0, unalignedNotShown = 0;
+  for (const candidate of unalignedCandidates) {
+    if (consumed.has(candidate.index)) continue;
+    const text = String(candidate.text).trim();
+    if (!text || sectionLabelOf(text) || isLyricMarkerLine(text) || !/\p{L}/u.test(text)) continue;
+    if (candidate.label === null) { unlabelledLyricCount++; continue; }
+    if (text.length > 400) { issues.push('A labelled lyric line longer than 400 characters was not kept as unaligned lyric text.'); continue; }
+    if (unalignedLyrics.length >= 40) { unalignedNotShown++; continue; }
+    unalignedLyrics.push({ label: candidate.label, text });
+  }
+  if (unalignedNotShown) issues.push(`More than 40 labelled unaligned lyric lines; ${unalignedNotShown} more not shown.`);
+  // Stable row keys for manual lyrics (a hash of document and notation row, plus occurrence). Phrase ids change on every preparation.
+  const keyCounts = new Map();
+  for (const phrase of phrases) {
+    if (phrase.activity !== 'song' || String(phrase.originalNotation).includes('\n')) continue;
+    const base = `${phrase.document}\u0001${phrase.originalNotation}`;
+    const occurrence = keyCounts.get(base) ?? 0;
+    keyCounts.set(base, occurrence + 1);
+    phrase.lyricKey = `lyric-${shortHash(base)}-${occurrence}`;
+  }
+  // Saved manual lyrics replace the extracted lyric of their row before combined phrases are built from the rows.
+  if (manualLyrics && typeof manualLyrics === 'object') {
+    phrases.forEach((phrase, i) => {
+      if (phrase.lyricKey === undefined || typeof manualLyrics[phrase.lyricKey] !== 'string') return;
+      const applied = applyManualLyric(phrase, manualLyrics[phrase.lyricKey]);
+      if (applied.ok) phrases[i] = applied.phrase;
+      else issues.push('A saved manual lyric no longer fits its notation row; the extracted reading is shown and the saved text is kept.');
+    });
   }
   const combined = [], duplicateOwners = new Map();
   for (const category of ['song', 'alapana', 'kalpanaSwara']) {
@@ -735,7 +936,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
   }
   issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');
-  return { profile, phrases, issues: boundedIssues(issues), settings, sourceText, sahityaUnpaired };
+  return { profile, phrases, issues: boundedIssues(issues), settings, sourceText, sahityaUnpaired, unalignedLyrics, unalignedNotShown, unlabelledLyricCount };
 }
 // A stored rest can be bridged by movement proposals unless it is marked explicitRest (real rests _ ; , written by parseNotation or
 // the native mapping). Sustain dashes carry sustain:true; legacy saved rests carry no flag and are bridged too. The rule reads only the

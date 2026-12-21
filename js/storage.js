@@ -89,6 +89,14 @@ const LYRIC_ALIGNMENTS = ['note', 'bar', 'phrase'];
 function checkLyrics(phrase) {
   if (phrase.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(phrase.lyricAlignment), 'Invalid lyric alignment.');
   if (phrase.lyricText !== undefined) fail(typeof phrase.lyricText === 'string' && phrase.lyricText.length <= 20000, 'Invalid lyric text.');
+  // v32 lyric status, source text, stable row key and manual lyric. Phrases saved before v32 carry none of these fields.
+  if (phrase.lyricStatus !== undefined) fail(phrase.lyricStatus === 'paired' || phrase.lyricStatus === 'none', 'Invalid lyric status.');
+  if (phrase.lyricSourceText !== undefined) fail(typeof phrase.lyricSourceText === 'string' && phrase.lyricSourceText.length <= 20000, 'Invalid lyric source text.');
+  if (phrase.extractedLyricSourceText !== undefined) fail(typeof phrase.extractedLyricSourceText === 'string' && phrase.extractedLyricSourceText.length <= 20000, 'Invalid extracted lyric source text.');
+  if (phrase.lyricKey !== undefined) fail(typeof phrase.lyricKey === 'string' && /^lyric-[0-9a-f]{8}-\d+$/.test(phrase.lyricKey), 'Invalid lyric row key.');
+  if (phrase.manualLyric !== undefined) fail(typeof phrase.manualLyric === 'string' && phrase.manualLyric.length <= 2000, 'Invalid manual lyric.');
+  if (phrase.lyricSource !== undefined) fail(phrase.lyricSource === 'manual' && typeof phrase.manualLyric === 'string', 'Invalid lyric source.');
+
   if (phrase.lyricBars !== undefined) {
     fail(Array.isArray(phrase.lyricBars) && phrase.lyricBars.length <= 4096, 'Invalid lyric bars.');
     for (const bar of phrase.lyricBars) fail(plain(bar) && Number.isSafeInteger(bar.start) && Number.isSafeInteger(bar.end) && bar.start >= 0 && bar.end > bar.start && bar.end <= phrase.events.length && typeof bar.text === 'string' && bar.text.length <= 20000 && LYRIC_ALIGNMENTS.includes(bar.alignment), 'Invalid lyric bar.');
@@ -97,6 +105,7 @@ function checkLyrics(phrase) {
     if (event.lyric !== undefined) fail(typeof event.lyric === 'string' && event.lyric.length <= 500, 'Invalid event lyric.');
     if (event.lyricSustain !== undefined) fail(typeof event.lyricSustain === 'boolean', 'Invalid event lyric sustain.');
     if (event.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(event.lyricAlignment), 'Invalid event lyric alignment.');
+    if (event.lyricMode !== undefined) fail(['total', 'sounded'].includes(event.lyricMode), 'Invalid event lyric mode.');
   }
 }
 function checkPhrases(phrases) {
@@ -135,6 +144,11 @@ export function validateLesson(lesson) {
   }
   if (lesson.currentActivity !== undefined) fail(ACTIVITIES.has(lesson.currentActivity), 'Invalid selected practice activity.');
   if (lesson.preparationHistory !== undefined) fail(Array.isArray(lesson.preparationHistory), 'Invalid embedded preparation history.');
+  // v32: song-level unaligned lyric lines [{label (at most 80 characters), text (at most 400 characters)}] and manual lyrics keyed by row key. Earlier lessons carry neither.
+  if (lesson.unalignedLyrics !== undefined) fail(Array.isArray(lesson.unalignedLyrics) && lesson.unalignedLyrics.length <= 64 && lesson.unalignedLyrics.every(l => plain(l) && typeof l.label === 'string' && l.label.length <= 80 && typeof l.text === 'string' && l.text.length <= 400), 'Invalid unaligned lyric list.');
+  if (lesson.unalignedLyricsNotShown !== undefined) fail(Number.isInteger(lesson.unalignedLyricsNotShown) && lesson.unalignedLyricsNotShown >= 0 && lesson.unalignedLyricsNotShown <= 100000, 'Invalid unaligned lyric overflow count.');
+  if (lesson.manualLyrics !== undefined) fail(plain(lesson.manualLyrics) && Object.keys(lesson.manualLyrics).length <= 512 && Object.entries(lesson.manualLyrics).every(([key, value]) => /^lyric-[0-9a-f]{8}-\d+$/.test(key) && typeof value === 'string' && value.length <= 2000), 'Invalid manual lyric map.');
+
   // Attachments from a note import that were not kept offline: {name (at most 60 characters, no control characters), sizeBytes, reason ('file', 'total' or 'damaged')}. Earlier builds had no skippedAttachments handling, so this field was absent there; this build reads it.
   if (lesson.skippedAttachments !== undefined) fail(Array.isArray(lesson.skippedAttachments) && lesson.skippedAttachments.length <= 2000 && lesson.skippedAttachments.every(s => plain(s) && typeof s.name === 'string' && s.name.length > 0 && s.name.length <= 60 && !/[\u0000-\u001f\u007f-\u009f]/u.test(s.name) && Number.isSafeInteger(s.sizeBytes) && s.sizeBytes >= 0 && (s.reason === 'file' || s.reason === 'total' || s.reason === 'damaged')), 'Invalid skipped attachment list.');
   const text = canonicalJSON(activeLesson(lesson));
