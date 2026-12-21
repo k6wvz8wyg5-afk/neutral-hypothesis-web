@@ -105,6 +105,28 @@ function mapSettings(settings, issues, location) {
   if(range && (range[0]<1||range[1]>8000||range[0]>=range[1])){issues.push(`${location}: native singing range is retained in original metadata; web range checks are disabled for unsupported bounds.`);range=null;}
   return {tonicHz: settings.tonicHz, bpm: settings.bpm, speed, count, countInBeats: settings.countInBeats ?? 0, repetitions: settings.repetitions ?? 1, pauseBeats: settings.pauseBeats ?? 0, guideOctaveShift: settings.guideOctaveShift ?? 0, range, gamakaMode: settings.gamakaExperiment ?? 'plain', timingConfirmed: false};
 }
+// v31 lyric (sahitya) fields. Backups from builds before v31 carry none, so every field is optional. A present field is kept only when it
+// matches the same limits storage enforces; an invalid field is dropped and reported, never copied.
+const LYRIC_ALIGNMENT_VALUES = ['note', 'bar', 'phrase'];
+function lyricEventFields(event, location, issues) {
+  const out = {};
+  if (event.lyric !== undefined) { if (typeof event.lyric === 'string' && event.lyric.length <= 500) out.lyric = event.lyric; else issues.push(`${location}: invalid event lyric dropped.`); }
+  if (event.lyricSustain !== undefined) { if (typeof event.lyricSustain === 'boolean') out.lyricSustain = event.lyricSustain; else issues.push(`${location}: invalid event lyric sustain dropped.`); }
+  if (event.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(event.lyricAlignment)) out.lyricAlignment = event.lyricAlignment; else issues.push(`${location}: invalid event lyric alignment dropped.`); }
+  return out;
+}
+function lyricPhraseFields(phrase, eventCount, location, issues) {
+  const out = {};
+  if (phrase.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(phrase.lyricAlignment)) out.lyricAlignment = phrase.lyricAlignment; else issues.push(`${location}: invalid lyric alignment dropped.`); }
+  if (phrase.lyricText !== undefined) { if (typeof phrase.lyricText === 'string' && phrase.lyricText.length <= 20000) out.lyricText = phrase.lyricText; else issues.push(`${location}: invalid lyric text dropped.`); }
+  if (phrase.lyricBars !== undefined) {
+    const bars = phrase.lyricBars;
+    const valid = Array.isArray(bars) && bars.length <= 4096 && bars.every(bar => ownObject(bar) && Number.isSafeInteger(bar.start) && Number.isSafeInteger(bar.end) && bar.start >= 0 && bar.end > bar.start && bar.end <= eventCount && typeof bar.text === 'string' && bar.text.length <= 20000 && LYRIC_ALIGNMENT_VALUES.includes(bar.alignment));
+    if (valid) out.lyricBars = bars.map(bar => ({start: bar.start, end: bar.end, text: bar.text, alignment: bar.alignment}));
+    else issues.push(`${location}: invalid lyric bars dropped.`);
+  }
+  return out;
+}
 export function mapPhrase(phrase, variantID, issues, location) {
   requireThat(ownObject(phrase) && typeof phrase.id === 'string' && UUID.test(phrase.id) && Array.isArray(phrase.events) && phrase.events.length <= 4096, 'invalid native phrase.');
   boundedText(phrase.title, 1024, 'phrase title');
@@ -121,6 +143,7 @@ export function mapPhrase(phrase, variantID, issues, location) {
     const mapped = {id: e.id.toLowerCase(), kind: e.kind, beats: rational(e.duration, 'event duration'), nativeConfirmation: e.confirmation};
     // A native rest is an explicit silence (not a sustain dash), so movement proposals must not bridge it.
     if (e.kind === 'rest') mapped.explicitRest = true;
+    Object.assign(mapped, lyricEventFields(e, location, issues));
     if (e.kind === 'pitch') { Object.assign(mapped, pitch(e.swara, 'event')); hasPitch = true; }
     else { requireThat(e.swara === undefined || e.swara === null, 'nonpitch event contains a swara.'); if (e.kind === 'hold') requireThat(hasPitch, 'hold follows no active pitch.'); else hasPitch = false; }
     requireThat(Array.isArray(e.expressions ?? []) && (e.expressions ?? []).length <= 256, 'invalid expression array.');
@@ -148,6 +171,7 @@ export function mapPhrase(phrase, variantID, issues, location) {
   }
   const profile = mapProfile(phrase.practiceProfile, issues, location);
   const mapped = {id: phrase.id.toLowerCase(), nativeVariantID: variantID.toLowerCase(), title: stripFootnoteMarkers(phrase.title), activity, nativeWorkspace: phrase.manodharmaWorkspace ?? null, events, source: sourceDescription(phrase.practiceSource ?? phrase.foundationSource), originalNotation: phrase.originalNotation, generated: Boolean(phrase.varisaiChoice || phrase.practiceSource?.teacher === 'App-generated exercise; not guru-authored' || (phrase.foundationSource?.source ?? '').startsWith('App-generated ')), varisaiChoice: phrase.varisaiChoice ?? null, freeTime: phrase.freeTime === true, boundaryIndices, profile};
+  Object.assign(mapped, lyricPhraseFields(phrase, events.length, location, issues));
   if (phrase.practiceBPM !== undefined) { requireThat(finite(phrase.practiceBPM) && phrase.practiceBPM >= 20 && phrase.practiceBPM <= 400, 'invalid source phrase tempo.'); mapped.bpm = phrase.practiceBPM; }
   if (phrase.eduppu) { mapped.eduppu = rational(phrase.eduppu, 'eduppu', true); if (mapped.eduppu !== 0) issues.push(`${location}: native eduppu is retained; check pickup/count-in before using the web guide.`); }
   if(phrase.practiceTala)issues.push(`${location}: native phrase-specific tala is retained in original metadata; web cycle display uses the lesson setting. Confirm pulses before listening.`);

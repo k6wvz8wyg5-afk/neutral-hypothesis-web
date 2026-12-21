@@ -84,6 +84,21 @@ function checkProfile(profile) {
   profile.swaras.forEach(checkPitch);
   for (const path of [profile.ascending, profile.descending]) { fail(Array.isArray(path) && path.length <= 256, 'Invalid saved raga path.'); path.forEach(checkPitch); }
 }
+// Optional sahitya (lyric) fields written by v31. Lessons saved before v31 carry none of them, so every check is skipped when absent.
+const LYRIC_ALIGNMENTS = ['note', 'bar', 'phrase'];
+function checkLyrics(phrase) {
+  if (phrase.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(phrase.lyricAlignment), 'Invalid lyric alignment.');
+  if (phrase.lyricText !== undefined) fail(typeof phrase.lyricText === 'string' && phrase.lyricText.length <= 20000, 'Invalid lyric text.');
+  if (phrase.lyricBars !== undefined) {
+    fail(Array.isArray(phrase.lyricBars) && phrase.lyricBars.length <= 4096, 'Invalid lyric bars.');
+    for (const bar of phrase.lyricBars) fail(plain(bar) && Number.isSafeInteger(bar.start) && Number.isSafeInteger(bar.end) && bar.start >= 0 && bar.end > bar.start && bar.end <= phrase.events.length && typeof bar.text === 'string' && bar.text.length <= 20000 && LYRIC_ALIGNMENTS.includes(bar.alignment), 'Invalid lyric bar.');
+  }
+  for (const event of phrase.events) {
+    if (event.lyric !== undefined) fail(typeof event.lyric === 'string' && event.lyric.length <= 500, 'Invalid event lyric.');
+    if (event.lyricSustain !== undefined) fail(typeof event.lyricSustain === 'boolean', 'Invalid event lyric sustain.');
+    if (event.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(event.lyricAlignment), 'Invalid event lyric alignment.');
+  }
+}
 function checkPhrases(phrases) {
   if (phrases === undefined) return;
   fail(Array.isArray(phrases) && phrases.length <= 512, 'Invalid or oversized prepared phrase list.');
@@ -92,6 +107,7 @@ function checkPhrases(phrases) {
     fail(plain(phrase) && validID(phrase.id) && !ids.has(phrase.id) && typeof phrase.title === 'string' && phrase.title.length <= 1024 && ACTIVITIES.has(phrase.activity) && Array.isArray(phrase.events) && phrase.events.length <= 4096, 'Invalid prepared phrase.'); ids.add(phrase.id);
     if (phrase.bpm !== undefined) fail(finite(phrase.bpm, 20, 400), 'Invalid phrase tempo.');
     checkProfile(phrase.profile);
+    checkLyrics(phrase);
     for (const event of phrase.events) {
       fail(plain(event) && ['pitch', 'rest', 'hold'].includes(event.kind) && finite(event.beats, 1 / 1024, 128), 'Invalid musical event or duration.');
       if (event.kind === 'pitch' || event.name !== undefined) checkPitch(event);

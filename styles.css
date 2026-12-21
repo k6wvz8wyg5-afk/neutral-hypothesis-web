@@ -34,3 +34,23 @@ label:not(.source-file):has(> input[type="checkbox"]){display:flex;align-items:f
 label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{flex:0 0 auto;width:auto;min-height:auto;margin:3px 0 0}
 /* v30: an error toast shows its whole message (no two-line clamp, no overflow clip). Toasts still never take taps (line 25). */
 .toast.error{display:block;-webkit-line-clamp:unset;overflow:visible;max-height:none;overflow-wrap:anywhere}
+
+/* v31 sahitya (lyric) rows. Only lyric phrases receive these classes; other screens keep the v30 layout. Lyric rows sit inside the tile, under the swara. */
+.note .lyric{display:block;max-width:100%;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-style:normal;font-size:.7rem;line-height:1.25;color:var(--ink)}
+.note .lyric.sustain{color:var(--muted)}
+.note .lyric.blank{min-height:1em}
+.note.is-current .lyric{color:white}
+.note.is-current .lyric.sustain{color:#e6dced}
+.lyric-notes{flex-wrap:nowrap;flex-direction:column;align-items:stretch}
+.lyric-seg{display:flex;flex-direction:column;gap:4px;width:100%;border-radius:8px}
+.lyric-seg.is-current{background:#58467712}
+.lyric-seg .seg-tiles{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch}
+.lyric-notes .note{flex:0 0 calc((100% - 30px)/6);min-width:0;min-height:58px;overflow-wrap:anywhere}
+.lyric-seg .seg-lyric{margin:0 0 2px;font-size:.82rem;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.lyric-seg.is-current .seg-lyric{color:var(--accent);font-weight:600}
+.lyric-tag{display:inline-block;margin-right:6px;font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.lyric-toggle-row{margin:12px 0 0}
+.lyrics-hidden .lyric,.lyrics-hidden .seg-lyric{display:none}
+@media(max-width:500px){.lyric-notes .note{padding:6px 2px}.lyric-notes .note small{font-size:.6rem}}
+@media(min-width:501px) and (max-width:699px){.lyric-notes .seg-tiles{gap:6px}.lyric-notes .note{flex-basis:calc((100% - 42px)/8)}}
+@media(min-width:700px){.lyric-notes .seg-tiles{gap:10px}.lyric-notes .note{flex-basis:calc((100% - 90px)/10)}}
