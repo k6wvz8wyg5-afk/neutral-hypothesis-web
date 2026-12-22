@@ -85,6 +85,8 @@ export function hasSongNotation(text) { return typeof text === 'string' && sourc
 // Pure role resolution. sources: [{id, name, kind: 'note' | 'attachment', hasNotation}] where id is 'note' or the file sha256.
 // savedRoles: {id: role} of explicit user choices; 'auto' or an unknown value counts as no choice.
 // Returns {roleBySource, reasonBySource}; reason is 'user' | 'auto-default' | 'auto-detect'.
+const SOURCE_ROLE_MEDIA_NAME = /\.(?:wav|caf|m4a|mp3|aac|ogg|webm|mp4)$/i;
+const SOURCE_ROLE_IMAGE_NAME = /\.(?:png|jpe?g|webp|gif|svg|heic|avif)$/i;
 export function resolveSourceRoles(sources, savedRoles = {}) {
   const roleBySource = {}, reasonBySource = {};
   const noteHasNotation = (sources ?? []).some(source => source.kind === 'note' && source.hasNotation === true);
@@ -92,11 +94,15 @@ export function resolveSourceRoles(sources, savedRoles = {}) {
     const saved = savedRoles?.[source.id];
     if (typeof saved === 'string' && SOURCE_ROLES.includes(saved) && saved !== 'auto') { roleBySource[source.id] = saved; reasonBySource[source.id] = 'user'; continue; }
     if (source.kind !== 'attachment') { roleBySource[source.id] = 'song'; reasonBySource[source.id] = 'auto-detect'; continue; }
-    const name = normalizeSourceName(source.name);
-    if (name.includes('kalpana')) {
+    const name = normalizeSourceName(source.name), raw = String(source.name ?? '');
+    // v35: audio and video never carry notation, so Auto keeps them as reference files whatever their name says.
+    if (SOURCE_ROLE_MEDIA_NAME.test(raw)) { roleBySource[source.id] = 'reference'; reasonBySource[source.id] = 'auto-detect'; }
+    else if (name.includes('kalpana')) {
       // A Swarakalpana-named attachment beside a note that carries song notation is kalpana, so it cannot take the Song tab from the note.
       roleBySource[source.id] = 'kalpana'; reasonBySource[source.id] = noteHasNotation ? 'auto-default' : 'auto-detect';
     } else if (name.includes('alapana')) { roleBySource[source.id] = 'alapana'; reasonBySource[source.id] = 'auto-detect'; }
+    // v35: an image is never Song by default. A scale, diagram or chart image is a varisai/scale reference; any other image is reference only.
+    else if (SOURCE_ROLE_IMAGE_NAME.test(raw)) { roleBySource[source.id] = /scale|diagram|chart/.test(name) ? 'varisai' : 'reference'; reasonBySource[source.id] = 'auto-detect'; }
     else { roleBySource[source.id] = 'song'; reasonBySource[source.id] = 'auto-detect'; }
   }
   return { roleBySource, reasonBySource };
@@ -138,7 +144,7 @@ export function sourceRoleMarker(role, reason) {
   if (!SOURCE_ROLES.includes(role) || role === 'reference') return null;
   if (reason === 'user' || reason === 'auto-default') return sourceRoleMarkerLine(role);
   // v34: a kalpana filename is an explicit Kalpana role even under Auto, so content headings in the file cannot override it.
-  if (role === 'kalpana' && reason === 'auto-detect') return sourceRoleMarkerLine(role);
+  if ((role === 'kalpana' || role === 'varisai') && reason === 'auto-detect') return sourceRoleMarkerLine(role);
   return sourceRoleMarkerLine('auto');
 }
 // v34: a saved reading's Song source is stale when that source is no longer the resolved Song source, or its resolved role is no longer Song.
@@ -258,7 +264,7 @@ export function stripFootnoteMarkers(text) {
 // Reading version recorded with each saved reading. Bump when the reader, parser or footnote/notation normalization changes.
 // v33f (2026-12-21): the parser version changed with source roles. A saved reading made by an earlier parser, or under different source roles, defaults to unchecked unless the user edited it.
 // v34 (2026-12-21): kalpana filenames stay Kalpana under Auto, and the Song source is chosen by explicit role first. Older unedited readings re-prepare from originals.
-export const READING_PARSER_VERSION = 'zipux-v34-2026-12-21';
+export const READING_PARSER_VERSION = 'zipux-v35-2026-12-21';
 // Lines that are scale/metadata, attachment or image-embed text, notation rows, or section headings: never a default title.
 function isNonTitleLine(line, { filename = false } = {}) {
   const text = String(line).trim();

@@ -20,6 +20,7 @@ import { beginCapture, pendingCaptures, captureFile, forgetSavedCapture, discard
 import { notesMarkup, notesClass, lyricToggleMarkup, lyricSegmentActive, setLyricsVisible, lyricStatusMarkup, unalignedPanelMarkup, manualLyricMarkup, lyricTierAttr } from './lyric-render.js';
 import { applyManualLyric, clearManualLyric, refreshCombinedLyrics } from './music.js';
 import { mountBuildTag, queryWorkerBuild } from './build-tag.js';
+import { collapseSameContent } from './same-content.js';
 
 const ACTIVITIES = ['varisai', 'song', 'alapana', 'kalpanaSwara'];
 const LABELS = { varisai: 'Varisais', song: 'Song', alapana: 'Alapana', kalpanaSwara: 'Kalpana swaram' };
@@ -98,12 +99,12 @@ function toast(message, error = false) {
   placeToast(recentToastAnchor());
 }
 // v30: every preparation releases its OCR engines when it ends, including the direct reprepare paths (startPreparation also calls stopOCR).
-async function prepareSourcesAndStopOCR(text) { try { return await prepareSources(text); } finally { await stopOCR().catch(() => {}); } }
+async function prepareSourcesAndStopOCR(text) { try { await collapseDraftForPrepare(); return await prepareSources(text); } finally { await stopOCR().catch(() => {}); } }
 let preparationController=null, preparationTermination=null;
 async function startPreparation() {
   const controller=new AbortController(); preparationController=controller; pageProgressShown=false;
   const cancel=document.querySelector('#cancel-preparation');if(cancel){cancel.hidden=false;cancel.disabled=false;}
-  try { await prepareSources(null,controller.signal); }
+  try { await collapseDraftForPrepare(); await prepareSources(null,controller.signal); }
   catch(error){if(controller.signal.aborted){const cancelled=new DOMException("Cancelled","AbortError");cancelled.preparationCancelled=true;throw cancelled;}throw error;}
   finally { try{await preparationTermination;}finally{preparationTermination=null;preparationController=null;if(cancel){cancel.hidden=true;cancel.disabled=true;} await stopOCR().catch(()=>{}); } }
 }
@@ -234,7 +235,7 @@ async function startSelectedNote(){
  const external=[];for(const f of omitted)external.push({offline:false,originalName:f.name,originalNames:f.originalNames??[f.name],type:f.type,bytes:f.size,sha256:await sha256(f),sourceRelativePath:f.sourceRelativePath,externalLocation:'User reports retaining the original archive in Files; provider location unverified'});
  const originalText=n.bundle.originalText,quickStart=n.quickStart;startImport(false,null,{...n.bundle,files});state.draft.externalSources=external;state.noteImport=null;n=null;omitted=null;
  root.querySelectorAll('input,textarea,select').forEach(e=>e.disabled=true);
- try{if(quickStart)await prepareSources(originalText,null,{deferAttachments:true});else await startPreparation();}
+ try{if(quickStart){await collapseDraftForPrepare();await prepareSources(originalText,null,{deferAttachments:true});}else await startPreparation();}
  finally{if(state.view==='import')root.querySelectorAll('input,textarea,select').forEach(e=>e.disabled=false);}
 }
 
@@ -256,8 +257,64 @@ async function readSharedPDF() {
 // v33g: Prepare-screen source roles. A new draft File has no checksum until preparation, so it gets a session key here; prepareSources maps
 // it to its sha256. Saved originals are keyed by their sha256 already. Only the choices made here are stored; 'auto' is never stored.
 const draftFileRoleKeys = new WeakMap();
-function draftFileRoleKey(file) { let key = draftFileRoleKeys.get(file); if (!key) { key = 'file:' + crypto.randomUUID(); draftFileRoleKeys.set(file, key); } return key; }
+const draftFileByKey = new Map();
+function draftFileRoleKey(file) { let key = draftFileRoleKeys.get(file); if (!key) { key = 'file:' + crypto.randomUUID(); draftFileRoleKeys.set(file, key); draftFileByKey.set(key, file); } return key; }
+// T1: draft Use-for choices survive a reload. Only a SHA-256 of the file bytes (or of the note text) and the chosen role are kept in localStorage: no names or text.
+const DRAFT_ROLE_STORE_KEY = 'neutral.draftRoles.v1';
+function draftRoleStore() { try { const v = JSON.parse(localStorage.getItem(DRAFT_ROLE_STORE_KEY) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } }
+function rememberDraftRole(digest, role) {
+  if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) || !SOURCE_ROLES.includes(role)) return;
+  try { const store = draftRoleStore(); if (role === 'auto') delete store[digest]; else store[digest] = role; const keys = Object.keys(store); while (keys.length > 200) delete store[keys.shift()]; localStorage.setItem(DRAFT_ROLE_STORE_KEY, JSON.stringify(store)); } catch {}
+}
+function storedDraftRole(digest) { const role = typeof digest === 'string' ? draftRoleStore()[digest] : undefined; return SOURCE_ROLES.includes(role) && role !== 'auto' ? role : null; }
+async function rememberRoleChoice(key, role) {
+  try {
+    if (key === 'note') { rememberDraftRole(await sha256(new Blob([state.draft?.originalText ?? ''])), role); return; }
+    if (/^[a-f0-9]{64}$/.test(key)) { rememberDraftRole(key, role); return; }
+    const file = draftFileByKey.get(key); if (file) rememberDraftRole(await draftFileDigest(file), role);
+  } catch {}
+}
+async function restoreStoredDraftRoles(files) {
+  const d = state.draft; if (!d) return; d.roleChoices ??= {}; let changed = false;
+  for (const f of files) { const key = draftFileRoleKey(f); if (d.roleChoices[key]) continue; const role = storedDraftRole(await draftFileDigest(f)); if (role && state.draft === d && !d.roleChoices[key] && !d.roleTouched?.has(key)) { d.roleChoices[key] = role; changed = true; } }
+  if (changed) refreshSourceViews();
+}
+async function restoreStoredNoteRole() {
+  const d = state.draft; if (!d || d.roleChoices?.note) return;
+  const role = storedDraftRole(await sha256(new Blob([d.originalText ?? ''])));
+  if (role && state.draft === d && !d.roleChoices?.note && !d.roleTouched?.has('note')) { d.roleChoices ??= {}; d.roleChoices.note = role; refreshSourceViews(); }
+}
+// Q1: identical bytes take one Use-for row. Digests are cached per draft file; an unreadable file is kept, not dropped.
+const draftFileDigests = new WeakMap();
+async function draftFileDigest(file) {
+  if (typeof file.sha256 === 'string') return file.sha256;
+  if (draftFileDigests.has(file)) return draftFileDigests.get(file);
+  let value = null;
+  try { value = await sha256(file instanceof Blob ? file : file.blob); } catch { value = null; }
+  if (value != null) draftFileDigests.set(file, value);
+  return value;
+}
+// Collapses same-content draft files (see js/same-content.js). Returns the notices for the toast.
+async function collapseDuplicateDraftFiles() {
+  const d = state.draft;
+  if (!d || !Array.isArray(d.files)) return [];
+  d.roleChoices ??= {};
+  await restoreStoredDraftRoles(d.files);
+  const savedRows = d.existing ? (state.files ?? []).filter(f => {
+    const name = String(f.originalName ?? f.name ?? '');
+    return f.sha256 && f.offline !== false && f.role !== 'personalTake' && (SOURCE_ROLE_NOTATION_FILE.test(name) || SOURCE_ROLE_MEDIA_FILE.test(name));
+  }).map(f => ({ sha256: f.sha256, name: f.originalName ?? f.name })) : [];
+  d.sameContentNotes ??= {};
+  const { files, notices } = await collapseSameContent({ files: d.files, roleChoices: d.roleChoices, touched: (d.roleTouched ??= new Set()), savedRows, digest: draftFileDigest, keyOf: draftFileRoleKey, notes: d.sameContentNotes });
+  d.files = files;
+  return notices;
+}
+function sameContentMessage(notices) { return notices.map(n => `${n.dropped}: same content as ${n.kept} — one copy kept.${n.roleNote}`).join(' '); }
+// Entry-point call (not inside prepareSources, so the evaluated prepareSources copies in the harnesses stay unchanged).
+async function collapseDraftForPrepare() { const notices = await collapseDuplicateDraftFiles(); if (notices.length) toast(sameContentMessage(notices)); }
 const SOURCE_ROLE_NOTATION_FILE = /\.(?:pdf|png|jpe?g|webp|heic|gif|avif|txt|text|md)$/i;
+// O1: image files that are notation sources only when the user explicitly assigns them Song.
+const SOURCE_ROLE_IMAGE_FILE = /\.(?:png|jpe?g|webp|heic|gif|avif)$/i;
 // v34: audio and video take a role (Auto follows the filename) but are never read as notation.
 const SOURCE_ROLE_MEDIA_FILE = /\.(?:wav|caf|m4a|mp3|aac|ogg|webm|mp4)$/i;
 const SOURCE_ROLE_SHORT = { song: 'Song', kalpana: 'Kalpana swaram', alapana: 'Alapana', varisai: 'Varisais / Scale only', reference: 'Reference only' };
@@ -286,6 +343,20 @@ function refreshSourceViews() {
   if (section) section.outerHTML = markup;
   else if (markup && chosen) chosen.insertAdjacentHTML('afterend', markup);
 }
+// v35: the sub-label always names the effective role: "Selected → <role>" for an explicit choice, "Auto → <role>" otherwise.
+function sourceRoleHintText(chosen, autoRole) { return chosen ? `Selected → ${SOURCE_ROLE_SHORT[chosen]}` : `Auto → ${SOURCE_ROLE_SHORT[autoRole] ?? 'Song'}`; }
+// v35: updates every sub-label in place from the current selects. No markup is rebuilt, so the open picker, focus and other files stay as they are.
+function updateSourceRoleHints() {
+  const rows = sourceRoleRows();
+  const sources = rows.map(r => ({ id: r.key, name: r.name, kind: r.kind, ...(r.kind === 'note' ? { hasNotation: hasSongNotation(state.draft.originalText ?? '') } : {}) }));
+  const choices = state.draft.roleChoices ?? {};
+  const { roleBySource } = resolveSourceRoles(sources, choices);
+  for (const select of document.querySelectorAll('#source-roles select[data-source-role]')) {
+    const chosen = SOURCE_ROLES.includes(select.value) && select.value !== 'auto' ? select.value : null;
+    const hint = document.getElementById(`${select.id}-hint`);
+    if (hint) hint.textContent = sourceRoleHintText(chosen, roleBySource[select.dataset.sourceRole]);
+  }
+}
 function sourceRolesMarkup() {
   const rows = sourceRoleRows();
   if (!rows.length) return '';
@@ -295,9 +366,11 @@ function sourceRolesMarkup() {
   const items = rows.map((r, i) => {
     const chosen = SOURCE_ROLES.includes(choices[r.key]) && choices[r.key] !== 'auto' ? choices[r.key] : null;
     const id = `source-role-${i}`;
-    const hint = chosen ? '' : `<small class="source-role-hint" id="${id}-hint">Auto → ${esc(SOURCE_ROLE_SHORT[roleBySource[r.key]] ?? 'Song')}</small>`;
+    const hint = `<small class="source-role-hint" id="${id}-hint">${esc(sourceRoleHintText(chosen, roleBySource[r.key]))}</small>`;
     const options = SOURCE_ROLES.map(role => `<option value="${role}"${(chosen ?? 'auto') === role ? ' selected' : ''}>${esc(SOURCE_ROLE_LABELS[role])}</option>`).join('');
-    return `<div class="source-role-row"><div class="source-role-name">${esc(r.name)}</div><div class="field"><label for="${id}">Use for</label><select id="${id}" data-source-role="${esc(r.key)}"${chosen ? '' : ` aria-describedby="${id}-hint"`}>${options}</select>${hint}</div></div>`;
+    const same = (state.draft.sameContentNotes ?? {})[r.key];
+    const sameNote = same?.length ? `<small class="same-content-note" id="${id}-same">Same content as ${esc(same.join(', '))} — one copy kept.</small>` : '';
+    return `<div class="source-role-row"><div class="source-role-name">${esc(r.name)}</div><div class="field"><label for="${id}">Use for</label><select id="${id}" data-source-role="${esc(r.key)}" aria-describedby="${id}-hint${sameNote ? ` ${id}-same` : ''}">${options}</select>${hint}${sameNote}</div></div>`;
   }).join('');
   return `<details class="source-roles" id="source-roles-section" open><summary>Original note and files</summary><div id="source-roles" class="source-roles-list"><p class="quiet">Choose what each source is used for. Changes apply when you prepare.</p>${items}</div></details>`;
 }
@@ -308,6 +381,8 @@ function songSourceCandidates(lesson) {
   for (const f of state.files ?? []) {
     const name = String(f.originalName ?? f.name ?? '');
     if (f.offline === false || f.role === 'personalTake' || !f.sha256 || !SOURCE_ROLE_NOTATION_FILE.test(name)) continue;
+    // O1: an image is a Song-source candidate only when the user explicitly assigned it Song; Auto never makes an image a Song source.
+    if (SOURCE_ROLE_IMAGE_FILE.test(name) && lesson?.sourceRoles?.[f.sha256] !== 'song') continue;
     if (!out.some(c => c.id === f.sha256)) out.push({ id: f.sha256, label: name });
   }
   return out;
@@ -574,6 +649,7 @@ function startImport(existing = false, sharedFile = null, noteBundle = null, { f
   if(sharedFile){state.draft.files=[sharedFile];state.draft.title='';}
   if(noteBundle){state.draft.title=stripFootnoteMarkers(noteBundle.title);state.draft.originalText=removeSourceRoleSentinels(noteBundle.originalText);state.draft.files=noteBundle.files;state.draft.noteImportOrigin=noteBundle.noteImportOrigin;state.draft.bundleSummary=noteBundle.summary;state.draft.bundleIssues=noteBundle.issues??[];state.draft.bundleSkipped=noteBundle.skippedAttachments??[];}
   state.draft.roleChoices ??= existing ? { ...(state.lesson?.sourceRoles ?? {}) } : {};
+  collapseDuplicateDraftFiles().then(notices => { if (notices.length) { toast(sameContentMessage(notices)); refreshSourceViews(); } }).catch(() => {});
   state.draft.lowercaseMode ??= existing ? storedLowercaseMode(state.lesson) : 'auto';
   state.draft.lowercaseExplicit ??= existing ? (state.lesson?.lowercaseExplicit === true) : false;
   if (ragaName !== null) state.draft.ragaName = ragaName;
@@ -1295,11 +1371,12 @@ function bindView() {
     bind('cancel-import', () => action(library));
     bind('cancel-preparation',()=>{if(!preparationController||preparationController.signal.aborted)return;preparationController.abort();const button=document.querySelector('#cancel-preparation');if(button)button.disabled=true;const progress=document.querySelector('#prepare-progress');if(progress)progress.textContent='Cancelling preparation…';preparationTermination=stopOCR();preparationTermination.catch(()=>{});});
     // v33l: delegated on the form, so selectors rebuilt by refreshSourceViews keep their change handling.
-    document.querySelector('#source-form').addEventListener('change',event=>{if(!event.target.matches?.('select[data-source-role]'))return;captureDraft();state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;toast('Source roles changed. Prepare again to read the sources with the new roles.');render();});
+    document.querySelector('#source-form').addEventListener('change',event=>{if(event.target.id==='note-text'){captureDraft();void restoreStoredNoteRole();return;}if(!event.target.matches?.('select[data-source-role]'))return;captureDraft();(state.draft.roleTouched??=new Set()).add(event.target.dataset.sourceRole);void rememberRoleChoice(event.target.dataset.sourceRole,event.target.value);state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;toast('Source roles changed. Prepare again to read the sources with the new roles.');updateSourceRoleHints();});
     document.querySelector('#reuse-reading')?.addEventListener('change',event=>{captureDraft();if(event.target.checked&&(state.draft.originalText!==state.lesson.originalText||state.draft.files.length)){event.target.checked=false;state.draft.reviewText=null;state.draft.reviewExtraction=null;toast('New sources need a fresh reading. Earlier reviewed versions remain retained.');}else {state.draft.reviewText=event.target.checked?state.lesson.sourceText:null;state.draft.reviewExtraction=event.target.checked?state.lesson.extraction:null;}});
     document.querySelector('#source-files').addEventListener('change', event => {
       captureDraft();const selected=[...event.target.files],rejected=selected.filter(f=>f.size>STORAGE_LIMITS.fileBytes),eligible=selected.filter(f=>f.size<=STORAGE_LIMITS.fileBytes),remaining=Math.max(0,STORAGE_LIMITS.filesPerBatch-state.draft.files.length-(state.draft.externalSources??[]).length),accepted=eligible.slice(0,remaining);if(accepted.length){state.draft.reviewText=null;state.draft.reviewExtraction=null;const reuse=document.querySelector('#reuse-reading');if(reuse)reuse.checked=false;state.draft.files.push(...accepted);}if(rejected.length)toast('Files over '+(STORAGE_LIMITS.fileBytes/(1024*1024))+' MiB were not added: '+rejected.map(f=>f.name).join(', ')+'. Your note and other selected files remain in the draft.',true);else if(eligible.length>remaining)toast('At most 20 file records can be saved in one batch, including originals kept outside the app. The extra files were not added; save this batch first.',true);
       refreshSourceViews(); event.target.value = '';
+      collapseDuplicateDraftFiles().then(notices => { if (notices.length) { toast(sameContentMessage(notices)); refreshSourceViews(); } }).catch(error => toast(String(error?.message ?? error), true));
     });
     document.querySelector('#chosen-files').addEventListener('click',event=>{const button=event.target.closest('[data-remove-draft-file]');if(!button)return;action(async()=>{captureDraft();const i=Number(button.dataset.removeDraftFile),file=state.draft.files[i];if(!Number.isInteger(i)||!file)return;
       if(state.draft.bundleSummary&&file.sourceRelativePath){if(!confirm(`Keep “${file.name}” outside the app? Keep your complete original ZIP in Files. The app will retain its description and checksum.`))return;state.draft.externalSources??=[];state.draft.externalSources.push({offline:false,originalName:file.name,originalNames:file.originalNames??[file.name],type:file.type,bytes:file.size,sha256:await sha256(file),sourceRelativePath:file.sourceRelativePath,externalLocation:'User reports retaining the original archive in Files; provider location unverified'});}

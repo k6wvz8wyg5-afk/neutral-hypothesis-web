@@ -472,17 +472,29 @@ async function prepareFiles(lessonID, inputs) {
   }
   return prepared;
 }
+// v35 R1: identical bytes reuse one record only when no system role is involved. A recording or preserved native metadata keeps its own record.
+// A source role on the dropped copy moves to the kept record when the kept record has none; when both differ the kept record keeps its role and the result reports it.
+const SYSTEM_FILE_ROLES = new Set(['personalTake', 'preservedNativeMetadata']);
+export function identicalSourceDecision(kept, incoming) {
+  if (SYSTEM_FILE_ROLES.has(kept.role) || SYSTEM_FILE_ROLES.has(incoming.role)) return { collapse: false, roleAction: 'separate' };
+  if (incoming.role === undefined || incoming.role === kept.role) return { collapse: true, roleAction: 'none' };
+  if (kept.role === undefined) return { collapse: true, roleAction: 'moved' };
+  return { collapse: true, roleAction: 'kept-own' };
+}
 async function putSources(tx, lessonID, prepared) {
   const store = tx.objectStore('files'), existing = await request(store.index('lessonID').getAll(lessonID)), results = [];
   for (const source of prepared) {
-    const identical = existing.find(f => f.sha256 === source.sha256 && f.bytes === source.bytes);
+    const identical = existing.find(f => f.sha256 === source.sha256 && f.bytes === source.bytes && identicalSourceDecision(f, source).collapse);
     if (identical) {
+      const decision = identicalSourceDecision(identical, source);
+      if (decision.roleAction === 'moved') identical.role = source.role;
       const names = [...new Set([...(identical.originalNames || [identical.originalName]), ...(source.originalNames || [source.originalName])])]; fail(names.length <= 100, 'Too many names for identical source material. No files were added.');
       identical.originalNames = names;
       if(identical.offline===false&&source.offline!==false){identical.blob=source.blob;delete identical.offline;}
       const paths = [...new Set([...(identical.sourceRelativePaths || []), ...(source.sourceRelativePaths || []), identical.sourceRelativePath, source.sourceRelativePath].filter(Boolean))];
       if (paths.length) { identical.sourceRelativePath ||= paths[0]; identical.sourceRelativePaths = paths; }
-      validateFileRecord(identical); await request(store.put(identical)); results.push({ ...fileMetadata(identical), reused: true });
+      validateFileRecord(identical); await request(store.put(identical));
+      results.push({ ...fileMetadata(identical), reused: true, ...(decision.roleAction === 'kept-own' ? { roleNotice: `${source.originalName}: same content as an existing source; the kept copy keeps its own role.` } : {}) });
     } else { await request(store.put(source)); existing.push(source); results.push({ ...fileMetadata(source), reused: false }); }
   }
   return results;

@@ -1,5 +1,5 @@
 /* Complete static package only. Imported sources and library data never enter this cache.
-   v34: BUILD_LABEL matches Tools/Build-Label.json. prepare_package.py stamps BUILD_ID with the package id, so these bytes change in every build.
+   v35: BUILD_LABEL matches Tools/Build-Label.json. prepare_package.py stamps BUILD_ID with the package id, so these bytes change in every build.
    The package id is computed over the asset list, which excludes sw.js (it embeds the id). sw.js is verified by manifest.serviceWorker.sha256.
    Update policy: no automatic skipWaiting. A new worker installs and waits while an older worker controls open pages.
    Every activation path (enumerated; no others exist in this file or app.js):
@@ -10,8 +10,8 @@
        its page, reopens the app and expects the waiting worker to become active without a tap.
    (3) First install with no controlling worker: the browser activates without a message; clients.claim runs on activate.
    clients.claim runs on every activate. */
-const BUILD_LABEL = 'v34';
-const BUILD_ID = 'f538918227b1658f'; // placeholder in source; prepare_package.py stamps the staged copy only
+const BUILD_LABEL = 'v35';
+const BUILD_ID = '07b4d5cb2e3165af'; // placeholder in source; prepare_package.py stamps the staged copy only
 // v34h: the package this worker installs and serves is named by its registration URL (sw.js?v=<package id>). The page always registers that URL for the manifest it has just read, and install refuses any manifest whose version differs, so the cache generation is always the one whose every file was hash-checked. BUILD_ID remains the stamped label of these bytes and the fallback when no v parameter is given.
 const PACKAGE_ID = new URL(self.location.href).searchParams.get('v') || BUILD_ID;
 const BASE = new URL('./', self.location.href);

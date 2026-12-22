@@ -1,5 +1,5 @@
 // Visible build label. Single source: Support/.../OfflineWebApp/Tools/Build-Label.json. prepare_package.py refuses to pack unless this
-// literal, the index.html footer and the sw.js BUILD_LABEL carry the same label (v34).
+// literal, the index.html footer and the sw.js BUILD_LABEL carry the same label (v35).
 // The short id is the first 8 hex of the package id. The id comes from the service worker that controls this page (the cache generation
 // that serves its JS and CSS), never from a fresh manifest fetch. A fresh manifest is used only to detect a newer package.
 // If the page label, the worker label/id and the fresh manifest disagree, the badge shows a pending state, never a mixed label and id.
@@ -7,7 +7,7 @@
 //   pending        an offline package is registered but this page is not controlled by it; a reload can make it controlled (or the worker differs).
 //   not-downloaded no offline package is registered for this app; a reload cannot change that (the user must tap Download for offline).
 //   unsupported    the browser has no service-worker API (or it is unusable); no offline package can exist in this browser.
-export const BUILD_LABEL = 'v34';
+export const BUILD_LABEL = 'v35';
 const PACKAGE_ID = /^[0-9a-f]{16}$/;
 export const PENDING_TEXT = 'update pending – reload';
 export const NOT_DOWNLOADED_TEXT = 'offline not downloaded';
