@@ -1,7 +1,12 @@
 // v31 sahitya (lyric) rendering. Pure helpers: they return markup strings and never touch the DOM.
 // A phrase without lyric data produces exactly the v30 markup, so non-lyric screens are unchanged.
 import { LYRIC_NONE_STATUS_TEXT } from './music.js';
-const SUSTAIN_MARK = '–';
+// v34b3 (user spec 3c): the continuation mark on a sustain tile is an em dash.
+const SUSTAIN_MARK = '—';
+// v34b3: the lyric tier of a phrase (1, 2, '2b' or 3) as a data attribute, so the tile layout can be checked. Empty for non-lyric phrases.
+export function lyricTierAttr(phrase) {
+  return phrase && phrase.lyricTier !== undefined && phrase.lyricTier !== null ? ` data-lyric-tier="${String(phrase.lyricTier)}"` : '';
+}
 const BLANK_LYRIC = Object.freeze({ html: '<i class="lyric blank" aria-hidden="true"></i>', aria: '' });
 
 // True when the phrase carries any lyric field: a bar/phrase row, phrase text, or a per-note syllable or sustain marker.
@@ -65,17 +70,22 @@ export function setLyricsVisible(shown) { lyricsVisible = shown !== false; }
 export function notesMarkup(phrase, helpers, shown = lyricsVisible) {
   const segments = lyricSegments(phrase);
   if (!segments.length) return phrase.events.map((event, index) => tileMarkup(event, index, helpers, null)).join('');
+  const tierAttr = lyricTierAttr(phrase);
+  // v34b3: Tier 3 block fallbacks are labelled 'phrase-aligned'; other whole-line phrases keep their v31 'whole line' label.
+  const phraseTag = phrase.lyricTier === 3 ? 'phrase-aligned' : 'whole line';
   return segments.map((segment, k) => {
     const perNote = segment.alignment === 'note';
     const tiles = [];
     for (let index = segment.start; index < segment.end; index++) {
       tiles.push(tileMarkup(phrase.events[index], index, helpers, perNote && shown ? noteLyric(phrase.events[index], helpers.esc) : BLANK_LYRIC));
     }
-    const tag = segment.alignment === 'bar' ? 'per bar' : segment.alignment === 'phrase' ? 'whole line' : '';
+    const tag = segment.alignment === 'bar' ? 'per bar' : segment.alignment === 'phrase' ? phraseTag : '';
     const labelled = shown && !perNote && segment.text;
     const row = labelled ? `<p class="seg-lyric"><span class="lyric-tag">${tag}</span> <span class="lyric-text">${helpers.esc(segment.text)}</span></p>` : '';
     const aria = labelled ? ` role="group" aria-label="${helpers.esc(`${tag}: ${segment.text}`)}"` : '';
-    return `<div class="lyric-seg ${segment.alignment}" data-lyric-seg="${k}" data-start="${segment.start}" data-end="${segment.end}"${aria}><div class="seg-tiles">${tiles.join('')}</div>${row}</div>`;
+    // v34c: the wrapper of a per-note segment is not a tile, so it carries seg-note instead of the tile class note.
+    const segClass = perNote ? 'seg-note' : segment.alignment;
+    return `<div class="lyric-seg ${segClass}" data-lyric-seg="${k}" data-start="${segment.start}" data-end="${segment.end}"${tierAttr}${aria}><div class="seg-tiles">${tiles.join('')}</div>${row}</div>`;
   }).join('');
 }
 

@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "6a6e43dbe0fc3c36",
-  "totalBytes": 32272723,
+  "version": "f538918227b1658f",
+  "totalBytes": 32307871,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -80,13 +80,13 @@
     },
     {
       "url": "index.html",
-      "bytes": 1346,
-      "sha256": "92d137834b8537711f033f53fdc4e85418f9959c5214d708554534f3e4aca0af"
+      "bytes": 1375,
+      "sha256": "f88a9ad01845cc379ef893ff599a8e413992c936641580b4f1351b82abadf18f"
     },
     {
       "url": "js/app.js",
-      "bytes": 179000,
-      "sha256": "ce16a274d725734f542450d60bc49a3b721830e55c70cd237f188368764a79b9"
+      "bytes": 192805,
+      "sha256": "4fdf2d8278b2835a59077e6f0872e9664387899096bd4b05418a12d3ca7f9034"
     },
     {
       "url": "js/audio.js",
@@ -95,8 +95,8 @@
     },
     {
       "url": "js/build-tag.js",
-      "bytes": 1336,
-      "sha256": "228f315f4297608f8602f499e797980e74980e9d0571db4d19256a574feb86d5"
+      "bytes": 5491,
+      "sha256": "d86775f368b7781910c96b607d0fa6d577ee7c3ea4940b66cb736234f47240a5"
     },
     {
       "url": "js/caf.js",
@@ -130,18 +130,18 @@
     },
     {
       "url": "js/lyric-render.js",
-      "bytes": 9636,
-      "sha256": "75d1d05a558e43fc5c91731d755614fadcd46ff6c486c9515a50f3b9c69cf910"
+      "bytes": 10459,
+      "sha256": "e940b62b8001c6e72d14f391a8c67a149876ab78b42864ba6ba202614078e4bf"
     },
     {
       "url": "js/music.js",
-      "bytes": 114343,
-      "sha256": "63f1cde93ea925cfcf2601e1c04dc670fb1ed8fb023942d7ab9c1c560a39bf8b"
+      "bytes": 126895,
+      "sha256": "8b7d453835b90b166f2a46ef2f626f9b90609fec6a8fff16a4ad6eae1fb397bc"
     },
     {
       "url": "js/native-backup.js",
-      "bytes": 44964,
-      "sha256": "46799b7be336c6e786ba422bbd066252ac3fd0d4267a63c8fa686070a01ebc90"
+      "bytes": 45290,
+      "sha256": "9ec131d5cc96ba96bfb31acd6f5937af0741da7f46906983dc52365f74df423e"
     },
     {
       "url": "js/notes-bundle.js",
@@ -185,8 +185,8 @@
     },
     {
       "url": "js/storage.js",
-      "bytes": 73275,
-      "sha256": "113ff4a8d3ceda457127d8c62d8cac76b1e69c00f8ef95991daeec1b9ecb65e9"
+      "bytes": 73293,
+      "sha256": "685beee0fef47dc916bc33d53788e250053884e442279d8e00faf52ddb425a8d"
     },
     {
       "url": "js/zip.js",
@@ -200,13 +200,8 @@
     },
     {
       "url": "styles.css",
-      "bytes": 17404,
-      "sha256": "e39539923fe7196c6194081af6ebc2d8150a6a07cc7025861827a4ec81892fe1"
-    },
-    {
-      "url": "sw.js",
-      "bytes": 4474,
-      "sha256": "bfe37e6e005993a69fd7526a26a46eca8aa9f27458094d16fd00bbe32b4d2065"
+      "bytes": 18264,
+      "sha256": "e372cbdc3efecfa54686df57ecc8279c5b5b2086fe519d1ebd3aa49e608eaea0"
     },
     {
       "url": "vendor/PDFJS-LICENSE.txt",
@@ -1302,6 +1297,16 @@
       "url": "vendor/tesseract/worker.min.js.LICENSE.txt",
       "bytes": 466,
       "sha256": "45f54171aeaa1d10c0c1a66f374b7bba1f02472b1487fbe892eec04f840002ac"
+    },
+    {
+      "url": "sw.js",
+      "bytes": 7054,
+      "sha256": "da6d9de5f8a30b98b7e5f37c2bf61b5f268a902eebe4bed937ffe09c644dc626"
     }
-  ]
+  ],
+  "serviceWorker": {
+    "url": "sw.js",
+    "bytes": 7054,
+    "sha256": "da6d9de5f8a30b98b7e5f37c2bf61b5f268a902eebe4bed937ffe09c644dc626"
+  }
 }

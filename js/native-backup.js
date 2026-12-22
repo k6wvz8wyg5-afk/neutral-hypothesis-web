@@ -114,7 +114,7 @@ function lyricEventFields(event, location, issues) {
   if (event.lyric !== undefined) { if (typeof event.lyric === 'string' && event.lyric.length <= 500) out.lyric = event.lyric; else issues.push(`${location}: invalid event lyric dropped.`); }
   if (event.lyricSustain !== undefined) { if (typeof event.lyricSustain === 'boolean') out.lyricSustain = event.lyricSustain; else issues.push(`${location}: invalid event lyric sustain dropped.`); }
   if (event.lyricAlignment !== undefined) { if (LYRIC_ALIGNMENT_VALUES.includes(event.lyricAlignment)) out.lyricAlignment = event.lyricAlignment; else issues.push(`${location}: invalid event lyric alignment dropped.`); }
-  if (event.lyricMode !== undefined) { if (['total', 'sounded'].includes(event.lyricMode)) out.lyricMode = event.lyricMode; else issues.push(`${location}: invalid event lyric mode dropped.`); }
+  if (event.lyricMode !== undefined) { if (['total', 'sounded', 'column'].includes(event.lyricMode)) out.lyricMode = event.lyricMode; else issues.push(`${location}: invalid event lyric mode dropped.`); }
   // v33 display tiles are copied with the same limits storage enforces.
   if (event.displayLetter !== undefined) { if (typeof event.displayLetter === 'string' && event.displayLetter.length >= 1 && event.displayLetter.length <= 8) out.displayLetter = event.displayLetter; else issues.push(`${location}: invalid display letter dropped.`); }
   if (event.displayRole !== undefined) { if (['letter', 'sustain'].includes(event.displayRole)) out.displayRole = event.displayRole; else issues.push(`${location}: invalid display role dropped.`); }
@@ -324,7 +324,10 @@ export async function previewNativeBackup(input) {
     });
     const lesson = {id, title: stripFootnoteMarkers(native.title.trim()) || 'Untitled native lesson', originalText: typeof native.originalText === 'string' ? removeSourceRoleSentinels(native.originalText) : native.originalText, phrases: active?.phrases ?? [], profile: active?.profile ?? null, settings, selections, variants, activeVariantID: active?.id ?? null, currentActivity: ACTIVITIES.has(native.settings.selectedPracticeActivity) ? native.settings.selectedPracticeActivity : 'varisai', nativeTakes: takes, originalNative: {format:'NeutralHypothesisNativeMetadataReference',nativeMetadataFileID:`${prefix}-${library.lessons[0].id}-native-metadata`,metadataSHA256,nativeLessonID:native.id}, nativeArchiveSHA256: archiveSHA256, nativeMetadataSHA256: metadataSHA256, createdAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), updatedAt: nativeDate(metadata.createdAt) ?? new Date(0).toISOString(), fileIDs: []};
     // v33: the lowercase swara convention is kept when valid; lessons saved before v33 carry none (default 'display').
-    if (['display', 'twelve'].includes(native.lowercaseMode)) lesson.lowercaseMode = native.lowercaseMode;
+    if (['auto', 'display', 'twelve'].includes(native.lowercaseMode)) lesson.lowercaseMode = native.lowercaseMode;
+    // v34: a stored v33 'display' without an explicit flag migrates to the 'auto' default; an explicit choice is kept.
+    if (native.lowercaseExplicit === true) lesson.lowercaseExplicit = true;
+    if (lesson.lowercaseMode === 'display' && lesson.lowercaseExplicit !== true) lesson.lowercaseMode = 'auto';
     // v33f: explicit source roles pass through when every key and value is valid; any other entry is dropped (the native file keys its sources differently, so a bad entry must not fail the import).
     if (native.sourceRoles && typeof native.sourceRoles === 'object' && !Array.isArray(native.sourceRoles)) {
       const roles = Object.fromEntries(Object.entries(native.sourceRoles).filter(([key, role]) => (key === 'note' || /^[a-f0-9]{64}$/.test(key)) && ['song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(role)));

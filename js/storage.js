@@ -110,7 +110,7 @@ function checkLyrics(phrase) {
     if (event.lyric !== undefined) fail(typeof event.lyric === 'string' && event.lyric.length <= 500, 'Invalid event lyric.');
     if (event.lyricSustain !== undefined) fail(typeof event.lyricSustain === 'boolean', 'Invalid event lyric sustain.');
     if (event.lyricAlignment !== undefined) fail(LYRIC_ALIGNMENTS.includes(event.lyricAlignment), 'Invalid event lyric alignment.');
-    if (event.lyricMode !== undefined) fail(['total', 'sounded'].includes(event.lyricMode), 'Invalid event lyric mode.');
+    if (event.lyricMode !== undefined) fail(['total', 'sounded', 'column'].includes(event.lyricMode), 'Invalid event lyric mode.');
     // v33 display tiles: the letters as written (at most 8 characters), a role, and the display-only flag.
     if (event.displayLetter !== undefined) fail(typeof event.displayLetter === 'string' && event.displayLetter.length >= 1 && event.displayLetter.length <= 8, 'Invalid display letter.');
     if (event.displayRole !== undefined) fail(['letter', 'sustain'].includes(event.displayRole), 'Invalid display role.');
@@ -150,7 +150,7 @@ export function validateLesson(lesson) {
   if (lesson.sourceText !== undefined) fail(typeof lesson.sourceText === 'string' && encoder.encode(lesson.sourceText).length <= 2_000_000, 'A prepared source reading must be text of at most 2 MB.');
   checkSettings(lesson.settings); checkPhrases(lesson.phrases); checkProfile(lesson.profile);
   // v33: the lowercase swara convention used to prepare this lesson. Lessons saved before v33 carry none; the default is 'display'.
-  if (lesson.lowercaseMode !== undefined) fail(['display', 'twelve'].includes(lesson.lowercaseMode), 'Invalid lowercase swara mode.');
+  if (lesson.lowercaseMode !== undefined) fail(['auto', 'display', 'twelve'].includes(lesson.lowercaseMode), 'Invalid lowercase swara mode.');
   // v33f: explicit source roles keyed by 'note' or a file sha256; 'auto' is never stored. songSource is the derived Song source shown in the UI.
   // v33j: the saved reading carries no marker lines; its roles layout (marker value, kept-line position, anchor hash) is stored instead.
   if (lesson.sourceRoleLayout !== undefined) fail(Array.isArray(lesson.sourceRoleLayout) && lesson.sourceRoleLayout.length <= 500 && lesson.sourceRoleLayout.every(entry => plain(entry) && ['auto', 'song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(entry.value) && Number.isSafeInteger(entry.before) && entry.before >= 0 && (entry.anchor === null || /^[0-9a-f]{8}$/.test(entry.anchor))), 'Invalid saved reading role layout.');

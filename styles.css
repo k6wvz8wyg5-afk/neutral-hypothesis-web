@@ -39,6 +39,9 @@ label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{fle
    It is not fixed or overlaid, so it cannot cover scrolled content or the transport bar. */
 .app-footer{max-width:880px;margin:0 auto;padding:0 22px 12px;text-align:center}
 .build-tag{position:static;display:inline-block;margin:0;padding:2px 6px;font-size:.68rem;line-height:1.3;color:#5b5466;background:rgba(245,242,236,.92);border-radius:6px;max-width:100%;overflow-wrap:anywhere}
+/* v34: update banner is normal flow (never fixed/sticky/absolute), above the app root; reload control inside the offline panel. */
+.update-banner{position:static;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:0;padding:10px 12px;background:#fff7e0;border-bottom:1px solid #d9c27a;color:#3d3420;font-size:.9rem}
+.update-banner p{margin:0}
 /* v33g: per-source Use for selectors (Prepare screen) and the Song source line. Selects keep the 48px control height. */
 .source-roles-list{margin-top:6px}
 .source-roles .source-role-row{padding:10px 0;border-top:1px solid var(--line)}
@@ -65,6 +68,10 @@ label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{fle
 .lyric-toggle-row{margin:12px 0 0}
 .lyric-toggle{display:inline-flex;align-items:center;min-height:44px}
 .lyrics-hidden .lyric,.lyrics-hidden .seg-lyric{display:none}
+/* v34c: tile content stays inside its tile at 375 and 390 px. The per-note segment wrapper never takes tile sizing; long swara, syllable and beat text shrink to an ellipsis instead of overflowing. */
+.lyric-seg,.lyric-notes .seg-tiles{min-width:0;max-width:100%}
+.lyric-notes .note{min-width:0;max-width:100%;overflow:hidden}
+.lyric-notes .note>span:first-child,.lyric-notes .note>small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:500px){.lyric-notes .note{padding:6px 2px}.lyric-notes .note small{font-size:.6rem}}
 @media(min-width:501px) and (max-width:699px){.lyric-notes .seg-tiles{gap:6px}.lyric-notes .note{flex-basis:calc((100% - 42px)/8)}}
 @media(min-width:700px){.lyric-notes .seg-tiles{gap:10px}.lyric-notes .note{flex-basis:calc((100% - 90px)/10)}}
