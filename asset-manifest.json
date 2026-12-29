@@ -1,7 +1,7 @@
 {
   "format": "RagaPracticeOfflinePackage",
-  "version": "07b4d5cb2e3165af",
-  "totalBytes": 32318308,
+  "version": "63ba1b8647c5a683",
+  "totalBytes": 32372660,
   "assets": [
     {
       "url": "assets/apple-touch-icon.png",
@@ -81,12 +81,12 @@
     {
       "url": "index.html",
       "bytes": 1375,
-      "sha256": "cd50c41ba833d27f4d7f0aed5e6a68250826400c836959f7dfb912213ccbaff2"
+      "sha256": "c89030cb4ec7641740ed02032821d16531f112539e11ff0a97e7d2ba4a7db9e3"
     },
     {
       "url": "js/app.js",
-      "bytes": 199514,
-      "sha256": "446d698013cd2d89da95bb699fad1bafa45388f48570fef0b486d67b15ed0fad"
+      "bytes": 213710,
+      "sha256": "a00679fe7cf2fb6d90a3a19063a4bf8982b82249d4acfdf8ee5ccf935fe71d7d"
     },
     {
       "url": "js/audio.js",
@@ -96,7 +96,7 @@
     {
       "url": "js/build-tag.js",
       "bytes": 5491,
-      "sha256": "6100fb09121f180abd2bffa4b5cbeaa74e8be7bc0680eac38716667c593fc7d9"
+      "sha256": "fff6170765cc4d184651fe1aeacbc0fb34844929c27bb778bd819277e9ffe677"
     },
     {
       "url": "js/caf.js",
@@ -130,18 +130,23 @@
     },
     {
       "url": "js/lyric-render.js",
-      "bytes": 10459,
-      "sha256": "e940b62b8001c6e72d14f391a8c67a149876ab78b42864ba6ba202614078e4bf"
+      "bytes": 14750,
+      "sha256": "e0f5d233672b0b2271001c1090f3458a135001a996235f4243bbc5281a983861"
     },
     {
       "url": "js/music.js",
-      "bytes": 127673,
-      "sha256": "e10863ac43870822e0507e7c0d650497eaf656baa4ffe4e55dc9e0f13aadf425"
+      "bytes": 141068,
+      "sha256": "2896364c3b79cb838ac9684887011a6e89627927923669790ca3a70394357df9"
     },
     {
       "url": "js/native-backup.js",
       "bytes": 45290,
       "sha256": "9ec131d5cc96ba96bfb31acd6f5937af0741da7f46906983dc52365f74df423e"
+    },
+    {
+      "url": "js/notation-dialect.js",
+      "bytes": 14500,
+      "sha256": "bdc7589adf48f09a7c07c7727e667e0c1727fcb7f9a0f3e6d5edd7508412ced2"
     },
     {
       "url": "js/notes-bundle.js",
@@ -157,6 +162,11 @@
       "url": "js/ocr.js",
       "bytes": 15054,
       "sha256": "743dd396230e74f754bbe2d8eb6591746018977f3a662a4f2756742fea2e7888"
+    },
+    {
+      "url": "js/octave-flow.js",
+      "bytes": 4824,
+      "sha256": "382fdf4c8250af3519ac2e6a4e57477565a64c595cb9de00493ad379dc8e4adc"
     },
     {
       "url": "js/raga-status.js",
@@ -185,13 +195,13 @@
     },
     {
       "url": "js/source-studies.js",
-      "bytes": 10901,
-      "sha256": "53a9789a87331fcdfc12ca5360f0438a2f856b7ee71d9434311d053e3925f613"
+      "bytes": 10961,
+      "sha256": "79bf7a0171e328c2f40b0bc9143063fa8f38c35877a5d98402ca0f1d09ad2e0a"
     },
     {
       "url": "js/storage.js",
-      "bytes": 74476,
-      "sha256": "39b07e0821ce75ff24eb94094a810e7fa3bddaab92828a3f00a3c1234b872877"
+      "bytes": 75437,
+      "sha256": "06328d7b7fa0d36310e6e5eac4d9bfcb7ef3497e762c6c38c8e2babf52d0a91b"
     },
     {
       "url": "js/zip.js",
@@ -205,8 +215,8 @@
     },
     {
       "url": "styles.css",
-      "bytes": 18264,
-      "sha256": "e372cbdc3efecfa54686df57ecc8279c5b5b2086fe519d1ebd3aa49e608eaea0"
+      "bytes": 20389,
+      "sha256": "8627ee3d4efd52852681ea56d581c6cdb7d3f94e6fe3241dbf046b0cac7dfa11"
     },
     {
       "url": "vendor/PDFJS-LICENSE.txt",
@@ -1306,12 +1316,12 @@
     {
       "url": "sw.js",
       "bytes": 7054,
-      "sha256": "09b647c1f35fd72417c0bfd6a86cf4c569371892972a95188432d046c6684b7d"
+      "sha256": "2cea35700252af1db98a25e9593628e4e5efa5514ad1ba699416b2936ac6513a"
     }
   ],
   "serviceWorker": {
     "url": "sw.js",
     "bytes": 7054,
-    "sha256": "09b647c1f35fd72417c0bfd6a86cf4c569371892972a95188432d046c6684b7d"
+    "sha256": "2cea35700252af1db98a25e9593628e4e5efa5514ad1ba699416b2936ac6513a"
   }
 }

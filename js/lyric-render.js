@@ -54,9 +54,11 @@ function noteLyric(event, esc) {
 
 function tileMarkup(event, index, { esc, label, beat }, lyric) {
   const boundary = event.boundary ? ' boundary' : '';
-  if (lyric === null) return `<span class="note${boundary}" data-note="${index}"><span>${esc(label(event))}</span><small>${beat(event)}</small></span>`;
-  const aria = [label(event), lyric.aria, beat(event)].filter(Boolean).join(', ');
-  return `<span class="note${boundary}" data-note="${index}" role="group" aria-label="${esc(aria)}"><span>${esc(label(event))}</span>${lyric.html}<small>${beat(event)}</small></span>`;
+  // v36 B2: octave state. An inferred octave gets a CSS class and an accessible name; overrides get their own class.
+  const octave = octaveStateClass(event), octaveAria = event.octaveSource === 'inferred' ? 'octave inferred' : '';
+  if (lyric === null && !octaveAria) return `<span class="note${boundary}${octave}" data-note="${index}"><span>${esc(label(event))}</span><small>${beat(event)}</small></span>`;
+  const aria = [label(event), lyric?.aria, octaveAria, beat(event)].filter(Boolean).join(', ');
+  return `<span class="note${boundary}${octave}" data-note="${index}" role="group" aria-label="${esc(aria)}"><span>${esc(label(event))}</span>${lyric ? lyric.html : ''}<small>${beat(event)}</small></span>`;
 }
 
 // Tiles in phrase order. Note-aligned events show their own syllable or sustain mark; bar- and phrase-aligned events show a blank
@@ -128,4 +130,71 @@ export function manualLyricMarkup(phrase, esc, error = null) {
   const shownError = error && error.phraseId === phrase.id ? error.reason : null;
   const clear = phrase.lyricSource === 'manual' ? `<button type="button" class="text-button" id="clear-manual-lyric" data-phrase-id="${esc(phrase.id)}">Remove manual lyric</button>` : '';
   return `<details class="manual-lyric"${shownError ? ' open' : ''}><summary>Add / edit lyrics for this phrase</summary><form id="manual-lyric-form" class="manual-lyric-form" data-phrase-id="${esc(phrase.id)}"><div class="field"><label for="manual-lyric-text">Lyric syllables for this row</label><input id="manual-lyric-text" type="text" autocomplete="off" value="${esc(phrase.manualLyric ?? '')}" aria-describedby="manual-lyric-help"><small id="manual-lyric-help">Separate syllables with spaces or hyphens. Use one syllable per sounded swara, or one per tile when the row has sustains.</small></div>${shownError ? `<p class="error-text" id="manual-lyric-error" role="alert">${esc(shownError)}</p>` : ''}<div class="button-row"><button type="submit" class="text-button" id="save-manual-lyric">Save lyric</button>${clear}</div></form></details>`;
+}
+
+// v36 B2: octave, notation-option and paste helpers. Pure apart from fallbackHtmlNotationText, which needs DOMParser (browser only).
+export const OCTAVE_OVERRIDE_RANGE = Object.freeze([-2, 2]);
+export const NOTATION_STYLES = Object.freeze(['auto', 'kriti', 'case-octave', 'equal']);
+export function octaveStateClass(event) {
+  if (event?.octaveSource === 'inferred') return ' octave-inferred';
+  if (event?.octaveSource === 'override') return ' octave-override';
+  return '';
+}
+// Token key for an octave override. Uses the parser's tokenKey when present; otherwise the phrase title, activity and token position,
+// which stay the same across a re-preparation of an unchanged source.
+export function octaveTokenKey(phrase, event, index) {
+  if (typeof event?.tokenKey === 'string' && event.tokenKey) return event.tokenKey;
+  return [phrase?.title ?? '', phrase?.activity ?? '', index, event?.kind ?? '', event?.name ?? '', event?.beats ?? ''].join('|');
+}
+// Tap cycle in Edit octave mode: mandra (-1) to madhya (0) to tara (+1) and back to mandra.
+export function cycleOctave(octave) {
+  return octave <= -1 ? 0 : octave === 0 ? 1 : -1;
+}
+// Returns a new overrides object. A null octave removes the override. Octaves outside the -2..2 range are rejected.
+export function mergeOctaveOverride(overrides, key, octave) {
+  const next = { ...(overrides ?? {}) };
+  if (octave === null || octave === undefined) { delete next[key]; return next; }
+  if (!Number.isInteger(octave) || octave < OCTAVE_OVERRIDE_RANGE[0] || octave > OCTAVE_OVERRIDE_RANGE[1]) throw new RangeError('Octave override must be an integer from -2 to 2.');
+  next[key] = octave;
+  return next;
+}
+// Applies stored overrides to pitch events in place and marks them octaveSource 'override'. Returns the number applied.
+export function applyOctaveOverrides(phrases, overrides) {
+  if (!overrides || !Array.isArray(phrases)) return 0;
+  let applied = 0;
+  for (const phrase of phrases) (phrase?.events ?? []).forEach((event, index) => {
+    if (!event || event.kind !== 'pitch') return;
+    const key = octaveTokenKey(phrase, event, index);
+    if (Object.prototype.hasOwnProperty.call(overrides, key) && Number.isInteger(overrides[key]) && overrides[key] >= OCTAVE_OVERRIDE_RANGE[0] && overrides[key] <= OCTAVE_OVERRIDE_RANGE[1]) { event.octave = overrides[key]; event.octaveSource = 'override'; applied++; }
+  });
+  return applied;
+}
+// Notation options as stored on a lesson or draft. Missing values take the defaults (Auto-detect, smart octave flow on).
+export function normalizeNotationOptions(raw = {}) {
+  return { notationStyle: NOTATION_STYLES.includes(raw?.notationStyle) ? raw.notationStyle : 'auto', smartOctaveFlow: raw?.smartOctaveFlow !== false };
+}
+// Fallback for rich paste when the notation-dialect module is not loaded: sub adds a dot, sup adds an apostrophe, block elements add line breaks.
+// Scripts and styles are dropped; the markup is parsed in an inert document and never inserted as HTML.
+export function fallbackHtmlNotationText(html) {
+  const doc = new DOMParser().parseFromString(String(html ?? ''), 'text/html');
+  const out = [];
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) { out.push(child.textContent); continue; }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+      if (tag === 'BR') { out.push('\n'); continue; }
+      if (tag === 'SUB' || tag === 'SUP') {
+        // The octave marker is the sub/sup content when it is a marker already; otherwise sub is a dot below and sup an apostrophe above.
+        const inner = child.textContent.trim();
+        out.push(/^[.'"]+$/.test(inner) ? inner : tag === 'SUB' ? '.' : "'");
+        continue;
+      }
+      walk(child);
+      if (['P', 'DIV', 'LI', 'TR'].includes(tag)) out.push('\n');
+    }
+  };
+  walk(doc.body ?? doc);
+  return out.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }

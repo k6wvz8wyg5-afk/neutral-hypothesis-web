@@ -89,3 +89,28 @@ label:not(.source-file):has(> input[type="checkbox"])>input[type="checkbox"]{fle
 .manual-lyric-form small,.manual-lyric small{font-size:.8rem;line-height:1.4;overflow-wrap:anywhere}
 .error-text{margin:0;color:#8a1c1c;font-weight:600;font-size:.88rem;overflow-wrap:anywhere}
 #manual-lyric-note{margin:8px 0 0;font-size:.85rem;overflow-wrap:anywhere}
+
+/* v36 B2: ordinary (non-lyric) phrase tiles share the row width instead of sizing to their caption, so a 6-beat bar stays on one row at 375 and 390 px.
+   Tiles keep a 42 px minimum width (touch target 40 px or more). The lyric rules above are unchanged. */
+.notes:not(.lyric-notes) .note{flex:1 1 0;min-width:42px;max-width:112px;padding-left:4px;padding-right:4px}
+.notes:not(.lyric-notes) .note.boundary{margin-right:0}
+/* v36 B2: octave state. Inferred octaves carry a dashed underline; explicit and overridden octaves keep the solid label. */
+.note.octave-inferred>span:first-child{text-decoration:underline dashed;text-underline-offset:3px}
+.note.octave-override>span:first-child{text-decoration:underline solid;text-underline-offset:3px}
+.note .octave-glyph{font-size:.62rem;margin-left:2px;color:var(--muted)}
+body.edit-octave .notes .note{cursor:pointer;outline:2px dashed var(--accent);outline-offset:1px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.octave-edit-row{margin:8px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.octave-edit-row .button{min-height:44px}
+.octave-edit-row small{font-size:.8rem;color:var(--muted)}
+/* v36 B2: notation style and smart octave flow controls, placed beside the existing lowercase select. */
+.notation-options{display:grid;gap:8px;margin-top:8px}
+.notation-options .check-row{display:flex;align-items:center;gap:8px;min-height:44px}
+.notation-options .check-row input{width:22px;height:22px}
+#dialect-status{margin:0;font-size:.85rem;color:var(--muted);overflow-wrap:anywhere}
+/* v36 B2: paste notation on the Library screen. */
+.paste-notation{margin-top:16px}
+.paste-notation textarea{width:100%;min-height:140px;box-sizing:border-box;font-family:ui-monospace,Menlo,monospace;font-size:15px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.paste-notation .button-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.paste-notation .button{min-height:44px}
+#paste-status{margin:8px 0 0;font-size:.88rem;overflow-wrap:anywhere}

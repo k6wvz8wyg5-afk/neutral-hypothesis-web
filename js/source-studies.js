@@ -63,7 +63,7 @@ function sketchPhrases(document,context,profile,settings,issues){
     const tokens=groups[g].trim().split(/\s+/).filter(Boolean),converted=[],dwells=[];
     for(const token of tokens){if(token==='...'||token==='…'){if(!converted.length)throw new Error('unspecified dwell lacks a preceding pitch');dwells.push(converted.length-1);continue;}converted.push(noteToken(token,context));}
     if(!converted.length)throw new Error('empty source phrase');
-    const parsed=parseNotation(converted.join(' '),profile,{sourceConvention:false});if(!parsed.canPlay)throw new Error(parsed.issues.join(' '));
+    const parsed=parseNotation(converted.join(' '),profile,{sourceConvention:false,unknownTokenPlaceholder:false});if(!parsed.canPlay)throw new Error(parsed.issues.join(' '));
     for(const index of dwells)parsed.events[index].sourceDwellUnspecified=true;
     events.push(...parsed.events);if(g<groups.length-1){boundaries.push(events.length-1);events.push({id:uuid(),kind:'rest',beats:0.5});}
    }
@@ -91,7 +91,7 @@ function countedPhrase(document,context,profile,settings,issues){
   const converted=[],boundaries=[];let slots=0;
   for(const row of rows){for(const token of row.tokens)converted.push((token==='0'?'_':token==='-'?'-':noteToken(token,context))+':1/'+row.density);slots+=row.tokens.length;boundaries.push(slots-1);}
   if(converted.length>4096)throw new Error('counted grid exceeds the event limit');
-  const parsed=parseNotation(converted.join(' '),profile,{sourceConvention:false});if(!parsed.canPlay)throw new Error(parsed.issues.join(' '));
+  const parsed=parseNotation(converted.join(' '),profile,{sourceConvention:false,unknownTokenPlaceholder:false});if(!parsed.canPlay)throw new Error(parsed.issues.join(' '));
   if(!inRange(parsed.events,settings))throw new Error('complete counted grid is outside the selected range; no pitch was folded');
   return [{id:uuid(),title:`Counted editorial swara study · ${rows.length} cycles`,activity:'kalpanaSwara',events:parsed.events,bpm,count:6,generated:false,freeTime:false,boundaryIndices:boundaries,originalNotation:rows.map(r=>r.original).join('\n'),sourceCycleCount:rows.length,sourceBeatCount:totalBeats,sourceModelSeconds:totalBeats*60/bpm,source:`${document.name} · source-declared six-pulse grid and density. 0 is silence; - retains the preceding sounded pitch across pulse/cycle boundaries. Counted editorial practice, not an improvisation or guru transcription. Fixed-tempo duration is a mathematical model, not a performed-duration qualification.`}];
  }catch(error){issues.push(`${document.name}: ${error.message}. No partial counted grid was substituted; original source remains retained.`);return [];}

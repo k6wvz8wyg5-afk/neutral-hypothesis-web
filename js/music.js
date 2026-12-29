@@ -1,3 +1,5 @@
+import { normalizeOctaveMarkers, detectDialect, alignDotLines, octaveLabel, parseNotationHeader } from './notation-dialect.js';
+import { resolveOctaves } from './octave-flow.js';
 // Local deterministic draft preparation, ported from the native music core.
 // A nominal scale or designed contour is never a performance transcription.
 export const DEFAULT_SETTINGS = Object.freeze({ tonicHz: 277.18, bpm: 60, count: 6, range: [207.65, 830.61], timingConfirmed: false });
@@ -58,14 +60,24 @@ export function ragaIdentityName(name) {
 const label = note => note.name + (note.octave > 0 ? "'".repeat(note.octave) : '.'.repeat(-note.octave));
 const position = note => note.cents + 1200 * note.octave;
 const frequency = (note, tonic) => tonic * 2 ** (position(note) / 1200);
-const metadataKeys = new Set(['raga', 'ragam', 'raagam', 'arohanam', 'arohana', 'ascending', 'ascending path', 'scale ascending', 'avarohanam', 'avarohana', 'descending', 'descending path', 'scale descending', 'mela', 'melakarta', 'melakartha', 'melakarta number', 'melakartha number', 'mela number', 'bpm', 'tempo', 'tala', 'talam', 'sruti', 'tonic', 'page', 'teacher', 'guru', 'bani', 'version', 'source version', 'composer', 'literal source metadata']);
-const ascentKeys = new Set(['arohanam', 'arohana', 'ascending', 'ascending path', 'scale ascending']);
-const descentKeys = new Set(['avarohanam', 'avarohana', 'descending', 'descending path', 'scale descending']);
+const metadataKeys = new Set(['raga', 'ragam', 'raagam', 'arohanam', 'arohana', 'ascending', 'ascending path', 'scale ascending', 'avarohanam', 'avarohana', 'descending', 'descending path', 'scale descending', 'mela', 'melakarta', 'melakartha', 'melakarta number', 'melakartha number', 'mela number', 'bpm', 'tempo', 'tala', 'talam', 'sruti', 'tonic', 'page', 'teacher', 'guru', 'bani', 'version', 'source version', 'composer', 'literal source metadata', 'aro', 'aroh', 'aa', 'aarohana', 'aarohanam', 'ava', 'avaroh', 'av', 'thalam']);
+// v36: ARO / AROH / AAROHANA / AA are accepted as ascent labels (AVA / AVAROH / AV as descent labels), matching notation-dialect.js.
+const ascentKeys = new Set(['arohanam', 'arohana', 'aarohana', 'aarohanam', 'aro', 'aroh', 'aa', 'ascending', 'ascending path', 'scale ascending']);
+const descentKeys = new Set(['avarohanam', 'avarohana', 'ava', 'avaroh', 'av', 'descending', 'descending path', 'scale descending']);
 const ragaKeys = new Set(['raga', 'ragam', 'raagam']);
+// v36 aliases (not in v35). A lone alias line is not a path declaration; see pathDeclarations.
+const V36_ALIAS_KEYS = new Set(['aro', 'aroh', 'aa', 'aarohana', 'aarohanam', 'ava', 'avaroh', 'av']);
 const melaKeys = new Set(['mela', 'melakarta', 'melakartha', 'melakarta number', 'melakartha number', 'mela number']);
+// v36: 'Aa' and 'Av' are header keys only at line start (no leading space) and only when the value is swara-like (S R G M P D N tokens, optional register/duration/hold marks).
+// Otherwise they are ordinary lyric labels and keep a non-header key.
+const SWARA_HEADER_TOKEN = /^(?:[SRGMPDNsrgmpdn][123₁₂₃]?['′’.]*(?::\d+(?:\/\d+)?)?|[;,_\-])$/;
 function field(line) {
   const match = line.match(/^(.+?)(?:[:：=＝]| [—–-] )(.*)$/);
-  return match ? { key: match[1].trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' '), value: match[2].trim() } : null;
+  if (!match) return null;
+  const key = match[1].trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+  const value = match[2].trim();
+  if ((key === 'aa' || key === 'av') && (/^\s/.test(line) || !value.split(/\s+/).some(t => /^[SRGMPDNsrgmpdn]/.test(t)) || !value.split(/\s+/).every(t => SWARA_HEADER_TOKEN.test(t)))) return { key: `${key} (lyric label)`, value };
+  return { key, value };
 }
 // The extractor uses the same reserved-key parser as the consumer, so original
 // file text cannot masquerade as transport metadata through another delimiter.
@@ -264,7 +276,7 @@ export function stripFootnoteMarkers(text) {
 // Reading version recorded with each saved reading. Bump when the reader, parser or footnote/notation normalization changes.
 // v33f (2026-12-21): the parser version changed with source roles. A saved reading made by an earlier parser, or under different source roles, defaults to unchecked unless the user edited it.
 // v34 (2026-12-21): kalpana filenames stay Kalpana under Auto, and the Song source is chosen by explicit role first. Older unedited readings re-prepare from originals.
-export const READING_PARSER_VERSION = 'zipux-v35-2026-12-21';
+export const READING_PARSER_VERSION = 'zipux-v36-2026-12-28';
 // Lines that are scale/metadata, attachment or image-embed text, notation rows, or section headings: never a default title.
 function isNonTitleLine(line, { filename = false } = {}) {
   const text = String(line).trim();
@@ -284,7 +296,7 @@ export function songTitleDefault(fileTitle, sourceText) {
   const name = String(fileTitle ?? '');
   if (!isNonTitleLine(name, { filename: true })) return name;
   const lines = sourceLines(stripFootnoteMarkers(String(sourceText ?? ''))).map(line => line.trim().replace(/^#+\s*/, '').trim());
-  const declaration = lines.findIndex(line => { const parsed = field(line); return Boolean(parsed && (ragaKeys.has(parsed.key) || ['tala', 'talam'].includes(parsed.key))); });
+  const declaration = lines.findIndex(line => { const parsed = field(line); return Boolean(parsed && (ragaKeys.has(parsed.key) || ['tala', 'talam', 'thalam'].includes(parsed.key))); });
   if (declaration > 0) {
     for (let i = declaration - 1; i >= 0; i--) {
       if (!lines[i]) continue;
@@ -301,8 +313,8 @@ export function sourceLines(sourceText) {
 export function profileDeclarations(sourceText) {
   const hasDeclarations = sourceLines(sourceText).some(line => {
     const parsed = field(line);
-    return Boolean(parsed && (ragaKeys.has(parsed.key) || melaKeys.has(parsed.key) || ascentKeys.has(parsed.key) || descentKeys.has(parsed.key)));
-  });
+    return Boolean(parsed && (ragaKeys.has(parsed.key) || melaKeys.has(parsed.key)));
+  }) || (() => { const d = pathDeclarations(sourceLines(sourceText).map(field).filter(Boolean)); return d.up.length > 0 || d.down.length > 0; })();
   return { hasDeclarations };
 }
 export function normalizedSettings(value = {}) {
@@ -419,6 +431,7 @@ export function generatedStudyIssue(phrase, profile, repeatCount = 1) {
 // Canonical notation text shared by the tokenizer, the unsupported-notation check and therefore the path validator.
 // Footnote markers are removed, subscript digits become ASCII digits, and a Sa with a dot above (Ṡ, precomposed or
 // S + U+0307 in either Unicode form) is the upper-register Sa written S'. Other combining marks are left for the checks.
+export { octaveLabel };
 export function canonicalNotationText(text) {
   if (typeof text !== 'string') return text;
   const cleaned = stripFootnoteMarkers(text).normalize('NFD').replace(/S[\u0307\u02D9]/g, "S'").replace(/[\u2080-\u2089]/g, d => String(d.charCodeAt(0) - 0x2080));
@@ -879,7 +892,7 @@ function asWrittenLyricRow(text, block = false) {
 }
 // v32c helpers. Status text for the UI, section labels for unaligned lyrics, and manual lyrics for one song row.
 export const LYRIC_NONE_STATUS_TEXT = 'No paired lyric lines found in this notation source';
-const SECTION_LABELS = [[/^pallavi$/, 'Pallavi'], [/^anu ?pallavi$/, 'Anupallavi'], [/^(?:charanam|caranam|charana)$/, 'Charanam'], [/^(?:sahityam|sahithyam|sahitya)$/, 'Sahityam'], [/^lyrics?$/, 'Lyrics']];
+const SECTION_LABELS = [[/^pallavi$/, 'Pallavi'], [/^anu ?pallavi$/, 'Anupallavi'], [/^(?:charanam|caranam|charana)$/, 'Charanam'], [/^chitta ?swar(?:a|as|am|ams)$/, 'Chitta Swaras'], [/^(?:sahityam|sahithyam|sahitya)$/, 'Sahityam'], [/^lyrics?$/, 'Lyrics']];
 // A recognised lyric section label (case, diacritic and trailing colon insensitive), or null.
 function sectionLabelOf(line) {
   const t = String(line ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s*\(\s*lyrics?\s*\)\s*$/, '').replace(/\s*[:：]\s*$/, '').replace(/\s+/g, ' ').trim();
@@ -961,11 +974,67 @@ const TWELVE_LOWERCASE = Object.freeze({ r: 'R1', g: 'G2', m: 'M1', d: 'D1', n: 
 const TWELVE_ROW_UPPER = Object.freeze({ R: 'R2', G: 'G3', M: 'M2', D: 'D2', N: 'N3' });
 // A display tile: silent in playback (rest kind, not bridgeable by movement proposals), labelled with the letters as written.
 const displayTile = (letter, beats, role) => ({ id: uuid(), kind: 'rest', beats, explicitRest: true, displayOnly: true, displayRole: role, displayLetter: letter });
-export function parseNotation(text, profile = null, { sourceConvention = true, lowercaseMode = 'display' } = {}) {
+// v36 helpers. Cluster sizes align with notationTokens output: a whitespace word of two or more swaras (pmgm, gm) is one cluster.
+function clusterSizesOf(text) {
+  const sizes = [];
+  for (const word of String(text).replaceAll('|', ' ').trim().split(/\s+/).filter(Boolean)) {
+    const pieces = notationTokens(word);
+    const swaraOnly = pieces.length > 1 && pieces.every(p => /^[SRGMPDNsrgmpdn]/.test(p));
+    for (let i = 0; i < pieces.length; i++) sizes.push(swaraOnly ? pieces.length : 1);
+  }
+  return sizes;
+}
+const swaraTextOf = token => String(token).replace(/:.*$/, '').replace(/['′.]+$/, '');
+// tokenKey = sectionIndex:lineIndex:tokenIndex:swaraText. Token index counts non-expression tokens, which align one-to-one with events.
+function assignTokenKeys(events, line, sectionIndex, lineIndex) {
+  const tokens = notationTokens(line).filter(t => !t.startsWith('~'));
+  if (tokens.length !== events.length) return;
+  events.forEach((e, i) => { if (e.kind === 'pitch' || e.kind === 'hold') e.tokenKey = `${sectionIndex}:${lineIndex}:${i}:${swaraTextOf(tokens[i])}`; });
+}
+// Notation rows only: dot-only lines are attached to the swara line by column, then ASCII/Unicode octave marks are canonicalised.
+function normalizeNotationOptions(o) {
+  const style = ['auto', 'kriti', 'case-octave', 'equal'].includes(o?.notationStyle) ? o.notationStyle : 'auto';
+  return { notationStyle: style, smartOctaveFlow: o?.smartOctaveFlow !== false, octaveOverrides: o?.octaveOverrides && typeof o.octaveOverrides === 'object' ? o.octaveOverrides : {} };
+}
+// Auto applies a detected dialect only at confidence 0.6 or more; below that, lowercase letters keep the v34 12-tone meaning.
+function resolveDialect(sourceText, requested) {
+  const detection = typeof sourceText === 'string' ? detectDialect(sourceText) : { style: 'plain', confidence: 0, reasons: [] };
+  const applied = requested === 'auto' ? (detection.style !== 'plain' && detection.confidence >= 0.6 ? detection.style : 'plain') : requested;
+  return { detected: detection.style, applied, confidence: detection.confidence, reasons: detection.reasons };
+}
+const notationFormula = events => events.map(e => e.kind === 'pitch' ? label(e) : e.kind === 'hold' ? '-' : '_').join(' ');
+// Runs the register choice over all notation rows of one lesson. Section starts and double barlines are breaks; generated phrases are fixed.
+function applyOctaveFlowToPhrases(phrases, rowBreaks, { smartOctaveFlow, octaveOverrides }) {
+  const flat = [], breaks = new Set(), spans = [];
+  for (const phrase of phrases) {
+    const isRow = rowBreaks.has(phrase);
+    if (!isRow || rowBreaks.get(phrase)) breaks.add(flat.length);
+    const start = flat.length;
+    for (const e of phrase.events) {
+      const override = isRow && e.kind === 'pitch' && e.tokenKey !== undefined ? octaveOverrides[e.tokenKey] : undefined;
+      flat.push(Number.isInteger(override) && override >= -2 && override <= 2 ? { ...e, octave: override, octaveSource: 'override' } : e);
+    }
+    spans.push({ phrase, start, end: flat.length, isRow });
+    if (!isRow) breaks.add(flat.length);
+  }
+  const hasDefault = flat.some(e => e.kind === 'pitch' && e.octaveSource === 'default');
+  const resolved = resolveOctaves(flat, { smartOctaveFlow, sectionBreaks: [...breaks] });
+  let inferredCount = 0, explicitCount = 0;
+  for (const span of spans) {
+    if (!span.isRow) continue;
+    const before = span.phrase.events, updated = resolved.slice(span.start, span.end);
+    if (span.phrase.originalNotation === notationFormula(before)) span.phrase.originalNotation = notationFormula(updated);
+    span.phrase.events = updated;
+    for (const e of updated) { if (e.kind !== 'pitch') continue; if (e.octaveSource === 'inferred') inferredCount++; else if (e.octaveSource === 'explicit' || e.octaveSource === 'override') explicitCount++; }
+  }
+  return { applied: smartOctaveFlow && hasDefault, inferredCount, explicitCount };
+}
+export function parseNotation(text, profile = null, { sourceConvention = true, lowercaseMode = 'display', notationStyle = 'plain', caseOctave = false, unknownTokenPlaceholder = true } = {}) {
   // v34: 'twelve' plays lowercase letters. With a resolved profile a lowercase letter is the profile's unique swara with that letter (for example r in
   // a profile that defines only R3); a letter that resolves to none or to several stays a display tile. Without a profile the 12-note map applies.
-  const mode = lowercaseMode === 'twelve' ? 'twelve' : 'display';
-  const tokens = notationTokens(text), events = [], issues = [];
+  const mode = lowercaseMode === 'twelve' || caseOctave ? 'twelve' : 'display';
+  const tokens = notationTokens(text), events = [], issues = [], notices = [], clusters = clusterSizesOf(text), unknownTokens = [];
+  let previousEvent = null;
   const letterName = token => (token.match(/^([^:]+)/)?.[1] ?? '').replace(/['′.]+$/, '');
   // An honorific or title word ('Dr.' and similar) keeps the lowercase rejection: its letters are prose, not a display row (fail-closed control).
   const lowercaseAllowed = !/(?:^|\s)(?:Dr|Mr|Ms|Mrs|Prof|Smt|Shri)\.(?=\s|$)/.test(String(text));
@@ -979,8 +1048,10 @@ export function parseNotation(text, profile = null, { sourceConvention = true, l
   const twelveRow = mode === 'twelve' && !profile && hasLowercase;
   // A row with at least one lowercase letter that is not played by the active mode is a display row: its sustains become display tiles too.
   const displayRow = lowercaseAllowed && tokens.some(t => /^[srgmpdn]/.test(letterName(t)) && !lowercasePitch(letterName(t)));
+  // F1: placeholder tiles only for a row that otherwise parses (at least two recognised swaras) and a Latin-letter-only token; source-study callers opt out.
+  const recognisedSwaraTokens = tokens.filter(t => /^[SRGMPDNsrgmpdn][1-9]?['′.]*$/.test(letterName(t))).length;
   let previous = null;
-  for (const token of tokens) {
+  for (const [tokenIdx, token] of tokens.entries()) {
     const problem = message => { issues.push(`${token}: ${message}`); previous = null; };
     if (token.startsWith('~')) {
       if (!previous || !events.length || token.length < 2) { problem('Expression needs a preceding pitch; original mark is retained in source.'); continue; }
@@ -994,7 +1065,14 @@ export function parseNotation(text, profile = null, { sourceConvention = true, l
     const suffix = m[1].match(/['′.]+$/)?.[0] ?? '';
     if (suffix.includes('.') && /['′]/.test(suffix)) { problem('Upper and lower register marks cannot be mixed.'); continue; }
     let name = suffix ? m[1].slice(0, -suffix.length) : m[1];
-    const octave = suffix.includes('.') ? -suffix.length : suffix.length;
+    // v36: S and P have no numbered variant; S1/P1 is read as S/P with a non-fatal notice instead of blocking the row.
+    const numberedSP = name.match(/^([SP])[1-9]$/);
+    if (numberedSP) { notices.push(`${token}: read as ${numberedSP[1]}; S and P have no numbered variant.`); name = numberedSP[1]; }
+    let octave = suffix.includes('.') ? -suffix.length : suffix.length;
+    // v36 sources: explicit marks (dot, apostrophe, or the Case-as-Octave letter case) are explicit; a bare swara is 'default' until the octave flow runs.
+    let octaveSource = suffix ? 'explicit' : 'default';
+    if (caseOctave && !suffix && /^[A-Z]/.test(m[1])) { octave = 1; octaveSource = 'explicit'; }
+    if (caseOctave && !suffix && /^[a-z]/.test(m[1])) octaveSource = 'explicit';
     const dashSustain = name === '-';
     // v33: in a display row, ; , and - are sustain tiles (letters are not pitches, so no hold or rest bridging applies).
     if (displayRow && [';', ',', '-'].includes(name)) { if (octave) { problem('Sustain marks have no register.'); continue; } events.push({ ...displayTile(name, beats, 'sustain'), sustain: true }); continue; }
@@ -1002,7 +1080,9 @@ export function parseNotation(text, profile = null, { sourceConvention = true, l
     // Without a previous pitch it is an explicit rest, and the previous pitch is kept for a following hold.
     if (sourceConvention && (name === ';' || name === ',')) {
       if (octave) { problem('Rests have no register.'); continue; }
-      events.push(previous ? { id: uuid(), kind: 'rest', beats, sustain: true, holdsPrevious: true } : { id: uuid(), kind: 'rest', beats, explicitRest: true });
+      // v36: the slot is kept for lyric alignment; its sustain (; = 2 units, , = 1 unit) is recorded on the sustained pitch.
+      if (previous) { events.push({ id: uuid(), kind: 'rest', beats, sustain: true, holdsPrevious: true }); if (previousEvent && notationStyle !== 'equal') previousEvent.durationUnits += name === ';' ? 2 : 1; }
+      else events.push({ id: uuid(), kind: 'rest', beats, explicitRest: true });
       continue;
     }
     if (sourceConvention && name === '-') name = '_';
@@ -1010,17 +1090,23 @@ export function parseNotation(text, profile = null, { sourceConvention = true, l
       if (octave) { problem('Rests have no register.'); continue; }
       // A hyphen in the song convention stays a silent rest (playback unchanged). Its sustain flag lets movement proposals bridge it;
       // every other rest (_ ; ,) is marked explicitRest and is never bridged.
-      events.push({ id: uuid(), kind: 'rest', beats, ...(dashSustain && sourceConvention ? { sustain: true } : { explicitRest: true }) }); previous = null; continue;
+      // v36: each hyphen after a swara adds one unit to it and keeps that swara as the previous pitch, so a run of hyphens sustains it.
+      const sustainsSwara = dashSustain && sourceConvention && previous && previousEvent;
+      if (sustainsSwara && notationStyle !== 'equal') previousEvent.durationUnits += 1;
+      events.push({ id: uuid(), kind: 'rest', beats, ...(dashSustain && sourceConvention ? { sustain: true } : { explicitRest: true }) }); if (!sustainsSwara) previous = null; continue;
     }
     if (name === '-') {
       if (!previous || octave) { problem('A hold needs a preceding pitch.'); continue; }
-      events.push({ id: uuid(), kind: 'hold', beats, name: previous.name, cents: previous.cents, octave: previous.octave }); continue;
+      events.push({ id: uuid(), kind: 'hold', beats, name: previous.name, cents: previous.cents, octave: previous.octave, octaveSource: previous.octaveSource }); continue;
     }
     if (/^[srgmpdn]/.test(name)) {
       if (!lowercaseAllowed) { problem('Lowercase register is ambiguous; use uppercase swaras and explicit dot/apostrophe registers.'); continue; }
       const played = lowercasePitch(name);
       if (played) name = played;
-      else { events.push(displayTile(m[1], beats, 'letter')); previous = null; continue; }
+      // J1: the save validator caps a display letter at 8 characters. A longer lowercase word gets the same placeholder rules as an unrecognised Latin word, or is reported as unsupported.
+      else if (m[1].length <= 8) { events.push(displayTile(m[1], beats, 'letter')); previous = null; continue; }
+      else if (unknownTokenPlaceholder && recognisedSwaraTokens >= 2 && /^[A-Za-z]+$/.test(m[1])) { unknownTokens.push(tokenIdx); events.push({ id: uuid(), kind: 'rest', beats, explicitRest: true, unknownToken: true }); previous = null; continue; }
+      else { problem('Display letter is longer than 8 characters; no partial row was played.'); continue; }
     }
     if (twelveRow && TWELVE_ROW_UPPER[name]) name = TWELVE_ROW_UPPER[name];
     else if (['R', 'G', 'M', 'D', 'N'].includes(name)) {
@@ -1030,13 +1116,28 @@ export function parseNotation(text, profile = null, { sourceConvention = true, l
     }
     const matches = notes.filter(n => n.name === name);
     // Profiles are validated to define each swara name once, so the duplicate branch is kept only as a truthful fallback.
+    // v36: an unrecognised Latin-letter token is a rest-like placeholder tile; the rest of the row still parses and plays (one notice counts it).
+    if (matches.length === 0 && unknownTokenPlaceholder && recognisedSwaraTokens >= 2 && /^[A-Za-z]+$/.test(m[1])) { unknownTokens.push(tokenIdx); events.push({ id: uuid(), kind: 'rest', beats, explicitRest: true, unknownToken: true }); previous = null; continue; }
     if (matches.length === 0) { problem('Swara is not defined in the selected raga profile.'); continue; }
     if (matches.length > 1) { problem('Swara is defined more than once in the selected raga profile.'); continue; }
     if (octave < (profile?.minimumOctave ?? -8) || octave > (profile?.maximumOctave ?? 8)) { problem('Register is outside the selected profile.'); continue; }
-    previous = { name, cents: matches[0].cents, octave };
-    events.push({ id: uuid(), kind: 'pitch', ...previous, beats });
+    previous = { name, cents: matches[0].cents, octave, octaveSource };
+    // Duration units: a cluster of n swaras shares one beat (speed 2 for n = 2, speed 3 for n >= 3); kriti gives upper-case swaras 2 units; equal gives 1.
+    const cluster = clusters[tokenIdx] ?? 1;
+    const durationUnits = notationStyle === 'equal' ? 1 : cluster > 1 ? 1 / cluster : (notationStyle === 'kriti' && /^[SRGMPDN]/.test(m[1]) ? 2 : 1);
+    const speed = notationStyle === 'equal' || cluster < 2 ? 1 : cluster === 2 ? 2 : 3;
+    previousEvent = { id: uuid(), kind: 'pitch', ...previous, beats, durationUnits, speed };
+    events.push(previousEvent);
   }
-  return { events: issues.length ? [] : events, issues, originalNotation: String(text), canPlay: !issues.length && events.some(e => e.kind === 'pitch'), displayRow };
+  if (unknownTokens.length) notices.push(`${unknownTokens.length} unrecognised token${unknownTokens.length === 1 ? '' : 's'} shown as placeholder tile${unknownTokens.length === 1 ? '' : 's'}; the rest of the row plays. Token position${unknownTokens.length === 1 ? '' : 's'}: ${unknownTokens.slice(0, 3).map(i => i + 1).join(', ')}${unknownTokens.length > 3 ? ', ...' : ''}.`);
+  return { events: issues.length ? [] : events, issues, notices, originalNotation: String(text), canPlay: !issues.length && events.some(e => e.kind === 'pitch'), displayRow };
+}
+// v36: ascent/descent path declarations. An alias-only declaration (ARO/AVA family) counts only as a complete pair; a lone alias line
+// (for example an ARO line whose descent label is not recognised) falls back to the v35 handling, so the nominal profile still resolves.
+function pathDeclarations(fields) {
+  const up = fields.filter(f => ascentKeys.has(f.key)), down = fields.filter(f => descentKeys.has(f.key));
+  if ([...up, ...down].some(f => V36_ALIAS_KEYS.has(f.key)) && (!up.length || !down.length)) return { up: [], down: [] };
+  return { up, down };
 }
 function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
   const fields = lines.map(field).filter(Boolean);
@@ -1059,7 +1160,7 @@ function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
     issues.push('The imported raga name is blank. Select the intended profile before using declared paths; no named raga was invented.');
     if (!explicit && !nameOverride) return null;
   }
-  const noticeBypassedPaths = () => { if (fields.some(f => ascentKeys.has(f.key) || descentKeys.has(f.key))) issues.push('Selected profile override bypassed imported ascending/descending path declarations. Selected saved/catalog paths were used; original path text remains retained and any difference is unverified.'); };
+  const noticeBypassedPaths = () => { const d = pathDeclarations(fields); if (d.up.length || d.down.length) issues.push('Selected profile override bypassed imported ascending/descending path declarations. Selected saved/catalog paths were used; original path text remains retained and any difference is unverified.'); };
   if (explicit) {
     noticeBypassedPaths();
     if (!findProfile(explicit.name, catalog)) issues.push(explicitPathIdentityNotice(explicit.name));
@@ -1079,7 +1180,7 @@ function resolveSourceProfile(lines, nameOverride, explicit, catalog, issues) {
     if (melaProfiles.length !== melaLabels.length || new Set(melaProfiles.map(p => p.name)).size !== 1) issues.push('Melakarta metadata is invalid or conflicting.');
     else nominal = melaProfiles[0];
   }
-  const up = fields.filter(f => ascentKeys.has(f.key)), down = fields.filter(f => descentKeys.has(f.key));
+  const { up, down } = pathDeclarations(fields);
   if (up.length || down.length) {
     if (!up.length || !down.length) { issues.push('Both ascending and descending paths are needed; none was guessed.'); return null; }
     function path(value, ascending) {
@@ -1155,6 +1256,11 @@ function varisai(profile, choice, settings) {
   if (issue) throw new Error(issue);
   return phrase;
 }
+// Public entry: prepareLesson(source, catalog, options) or prepareLesson(source, options) (no raga catalog; declared raga profiles still resolve).
+export function prepareLesson(source = {}, catalogOrOptions = [], optionsArg = undefined) {
+  const optionsOnly = catalogOrOptions !== null && typeof catalogOrOptions === 'object' && !Array.isArray(catalogOrOptions);
+  return prepareLessonCore(source, optionsOnly ? [] : catalogOrOptions, optionsOnly ? catalogOrOptions : (optionsArg ?? {}));
+}
 export function getVarisaiOptions(profile, inputSettings = {}) {
   const settings = normalizedSettings(inputSettings);
   return VARISAI_CHOICES.map(choice => {
@@ -1189,16 +1295,23 @@ function boundedIssues(issues) {
   const beginning = unique.slice(0, 239), ending = unique.slice(-16);
   return [...beginning, `${unique.length - beginning.length - ending.length} additional preparation notices are omitted from this summary. Original source is retained; complete coverage is not established.`, ...ending];
 }
-export function prepareLesson({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true, manualLyrics = undefined, lowercaseMode = 'auto' } = {}, catalog = []) {
+function prepareLessonCore({ title, sourceText = '', ragaName, profile: explicitProfile, settings: inputSettings = {}, unresolvedActivities = [], includeLegacyVarisais = true, manualLyrics = undefined, lowercaseMode = 'auto' } = {}, catalog = [], notation = {}) {
   // v34: lowercaseMode is 'auto' (default), 'display' or 'twelve'; an unknown value falls back to 'auto'. 'auto' plays lowercase letters when the profile resolves.
   const lowerMode = LOWERCASE_MODES.includes(lowercaseMode) ? lowercaseMode : 'auto';
   title = stripFootnoteMarkers(title);
   if (typeof title !== 'string' || !title.trim()) throw new Error('Enter a song title.');
   if (typeof sourceText !== 'string' || new TextEncoder().encode(sourceText).length > 2_000_000) throw new Error('Prepare up to 2 MB of extracted text at a time; original files remain retained.');
+  // v36 notation: dialect, octave flow and overrides. Row bookkeeping is kept in rowBreaks (phrase -> starts a section or follows a double barline).
+  const notationOptions = normalizeNotationOptions(notation), dialect = resolveDialect(stripFootnoteMarkers(sourceText), notationOptions.notationStyle);
+  const notationStyle = dialect.applied, caseOctave = notationStyle === 'case-octave';
+  const rowBreaks = new Map();
+  let sectionIndex = 0, sectionBreakPending = false, prevEndsDouble = false, lastRowSourceKey = null;
   let sahityaUnpaired = 0;
-  const settings = normalizedSettings(inputSettings), lines = sourceLines(sourceText).map(stripFootnoteMarkers), issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
+  const settings = normalizedSettings(inputSettings), lines = alignDotLines(sourceLines(sourceText).map(stripFootnoteMarkers)).lines, issues = [], phrases = [], blocked = new Set(unresolvedActivities.filter(a => ['song', 'alapana', 'kalpanaSwara'].includes(a)));
   for (const activity of blocked) issues.push(`${activity}: imported source extraction is unresolved; no generated substitute will replace that material.`);
   const fields = lines.map(field).filter(Boolean);
+  // v36: header section lines (Pallavi, Anupallavi, Charanam, Chitta Swaras) start a new section, which feeds the octave-flow section breaks.
+  const headerSectionStarts = new Set(parseNotationHeader(lines.join('\n')).sections.map(section => section.startLine));
   const declaredTempos = fields.filter(f => ['bpm', 'tempo'].includes(f.key)).map(f => Number(f.value));
   const validTempos = declaredTempos.filter(n => Number.isFinite(n) && n >= 20 && n <= 400);
   if (validTempos.length === declaredTempos.length && new Set(validTempos).size === 1) {
@@ -1206,7 +1319,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     else if (settings.bpm !== validTempos[0]) issues.push('Selected practice tempo overrides source tempo for listening; each source row retains its original BPM metadata.');
   }
   else if (declaredTempos.length) issues.push('Source tempos are conflicting or invalid; selected tempo retained provisionally.');
-  const counts = fields.filter(f => ['tala', 'talam'].includes(f.key)).map(f => /^(?:rupaka[m]?|roopaka[m]?)(?:tala[m]?|6(?:counts)?)?$/.test(key(f.value)) ? 6 : ['adi', 'aditalam', 'aditala'].includes(key(f.value)) ? 8 : null);
+  const counts = fields.filter(f => ['tala', 'talam', 'thalam'].includes(f.key)).map(f => /^(?:rupaka[m]?|roopaka[m]?)(?:tala[m]?|6(?:counts)?)?$/.test(key(f.value)) ? 6 : ['adi', 'aditalam', 'aditala'].includes(key(f.value)) ? 8 : null);
   if (counts.length && counts.every(c => c !== null) && new Set(counts).size === 1) settings.count = counts[0];
   else if (counts.length) issues.push('Source tala is unresolved or conflicting; selected count retained.');
   const profile = resolveSourceProfile(lines, ragaName, explicitProfile, catalog, issues);
@@ -1245,6 +1358,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (consumed.has(index)) continue;
     let line = lines[index].trim(); if (!line) continue;
     const sectionLabel = sectionLabelOf(line); if (sectionLabel) lyricLabel = sectionLabel;
+    if (sectionLabel || headerSectionStarts.has(index)) { sectionIndex++; sectionBreakPending = true; }
     // Plain Notes/Markdown dividers carry no pitches; retain them in original text
     // without classifying the source activity as invalid musical notation.
     if (/^(?:-\s*){3,}$|^(?:_\s*){3,}$/.test(line)) continue;
@@ -1324,6 +1438,8 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     // v33f: an explicit kalpana or alapana source keeps every row in its activity, including rows under headings inside that source; a Scale-only source creates no phrase (its declarations were read above).
     if (roleMode === 'kalpanaSwara' || roleMode === 'alapana') activity = roleMode;
     if (roleMode === 'song') { activity = 'song'; section = title.trim(); }
+    // v36: song rows take explicit octave forms (dot, apostrophe, combining or precomposed marks) before classification; other activities and lyric text keep their source form.
+    if (activity === 'song' && !unclassified) { const normalizedRow = normalizeOctaveMarkers(line, { underscoreMandra: caseOctave }); if (looksLikeNotation(normalizedRow)) line = normalizedRow; }
     if (roleMode === 'varisai') continue;
     if (/^[?_.\-\s]+$/.test(line) && line.includes('?')) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: unresolved notation placeholder; no generated substitute.`); continue; }
     if (/^-\s+/.test(line) && looksLikeNotation(line)) issues.push(`${source}, line ${index + 1}: leading hyphen may be a Notes list marker or a source rest. It is retained as a one-beat silent gap under this import convention; review the source timing before relying on it.`);
@@ -1332,6 +1448,13 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (!looksLikeNotation(line)) {
       // Non-notation lines are unaligned-lyric candidates for song rows only. A section label line is not lyric text.
       if (activity === 'song' && !unclassified && !sectionLabelOf(line)) unalignedCandidates.push({ index, label: lyricLabel, text: line });
+      // L1: a swara row that the word-prose check rejects and that is not kept as a labelled lyric line is not played; it gets a row-level issue, not a silent drop. Generic text, no token echo.
+      const keptAsLabelledLyric = activity === 'song' && !unclassified && !sectionLabelOf(line) && lyricLabel;
+      if (!keptAsLabelledLyric) {
+        const proseTokens = notationTokens(line);
+        const swaraTokens = proseTokens.filter(t => /^(?:[SRGMPDN](?:[\d?]|['′.:]|$)|[srgmpdn][\d?'′.:])/.test(t)).length;
+        if (swaraTokens >= 2 && isWordProseRow(line, proseTokens)) issues.push(`${source}, line ${index + 1}: row reads as words, not swara notation; it was not played. Review the source row.`);
+      }
       continue;
     }
     // v32g: the section label stays in effect for the lines that follow its notation rows; a new label line replaces it (line 776).
@@ -1339,20 +1462,32 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     if (phrases.length >= 256) { issues.push('More than 256 source rows; remaining source retained without partial coverage.'); blocked.add(activity); continue; }
     const tokens = notationTokens(line);
     if (tokens.length > 4096) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: row exceeds 4096 events.`); continue; }
-    const result = parseNotation(line, profile, { lowercaseMode: effectiveLower });
+    const parseText = normalizeOctaveMarkers(line, { underscoreMandra: caseOctave });
+    const result = parseNotation(parseText, profile, { lowercaseMode: effectiveLower, notationStyle, caseOctave });
+    assignTokenKeys(result.events, parseText, sectionIndex, index);
+    // F3: a change of imported source, physical document or phrase title is a flow break too (not only a section label or a double barline).
+    const rowSourceKey = [document, source, section, activity].join('\u0001');
+    const sourceBoundary = rowSourceKey !== lastRowSourceKey;
+    lastRowSourceKey = rowSourceKey;
+    const rowBreak = sectionBreakPending || prevEndsDouble || sourceBoundary;
+
+    sectionBreakPending = false;
+    prevEndsDouble = /\|\|\s*$/.test(line);
     // v33: a display-only row (lowercase letters, no pitches) is a song row whose tiles show the letters as written; it plays silently.
     const displayOnlyRow = !result.canPlay && result.issues.length === 0 && result.events.some(e => e.displayRole === 'letter');
     if (!result.canPlay && !displayOnlyRow) { blocked.add(activity); issues.push(`${source}, line ${index + 1}: ${result.issues.slice(0, 3).join(' ') || 'No pitched notes.'}`); continue; }
+    for (const notice of result.notices) issues.push(`${source}, line ${index + 1}: ${notice}`);
     if(tokens.some(t=>[',',';','-'].includes(t)))issues.push(`${source}, line ${index+1}: punctuation convention is unconfirmed. Hyphens currently play as gaps; commas and semicolons hold the previous swara; if your source lengthens the previous swara, use an explicit duration such as S:2 in the reviewed reading.`);
     if (result.events.some(e => e.expressions?.length)) issues.push(`${source}, line ${index + 1}: original expression marks retained; plain playback does not interpret them.`);
     if (filenameHint) issues.push(`${source}: activity label is provisional from the filename; check the actual heading.`);
     if (settings.range && result.events.some(e => e.kind === 'pitch' && (frequency(e, settings.tonicHz) < settings.range[0] || frequency(e, settings.tonicHz) > settings.range[1]))) issues.push(`${source}, line ${index + 1}: source register extends outside preferred range; original notes were retained.`);
     // Lyric rows (and the blank or marker lines before them) under a song swara row are consumed by that row; a lyric-like line that is not joined is counted, never attached.
-    const pairParse = text => { const r = parseNotation(text, profile, { lowercaseMode: effectiveLower }); return r.issues.length ? null : r.events; };
+    const pairParse = text => { const r = parseNotation(text, profile, { lowercaseMode: effectiveLower, notationStyle, caseOctave }); return r.issues.length ? null : r.events; };
     const { sahitya, consumed: lyricLines, unpaired } = activity === 'song' ? pairSahityaBelow(line, result.events, lines, index, { parse: pairParse }) : { sahitya: null, consumed: [], unpaired: 0 };
     sahityaUnpaired += unpaired;
     for (const c of lyricLines) consumed.add(c);
     phrases.push(createPhrase(`${section} · line ${index + 1}`, activity, result.events, { document, ...(currentPhysicalSource === null ? {} : { physicalSource: currentPhysicalSource, logicalSource: currentLogicalSource, sourcePage: currentImportedPage, documentTitle: physicalDocumentTitle() }), bpm: currentBPM, freeTime: activity === 'alapana', ...(displayOnlyRow ? { displayOnly: true } : {}), ...(sahitya ? { lyricText: sahitya.lyricText, lyricAlignment: sahitya.lyricAlignment, lyricBars: sahitya.lyricBars, lyricSourceText: sahitya.lyricInput, ...(sahitya.lyricBlock ? { lyricBlock: true } : {}), ...(sahitya.lyricTier !== undefined ? { lyricTier: sahitya.lyricTier, lyricTierScope: sahitya.lyricTierScope ?? 'line' } : {}), ...(sahitya.lyricAsWritten ? { lyricAsWritten: true } : {}) } : {}), ...(activity === 'song' ? { lyricStatus: sahitya ? 'paired' : 'none' } : {}), originalNotation: line, source: `${source} | line ${index + 1} | ${filenameHint ? 'Provisional filename classification. ' : ''}One beat per unmarked token; semicolon/comma/hyphen are source gaps. Nominal pitch draft, not performance transcription.` }));
+    rowBreaks.set(phrases.at(-1), rowBreak);
   }
   // Unaligned lyric lines of this song: lines under a recognised section label, or lyric-like lines that were not paired. Never attached to events.
   // v32e: only lines under a recognised section label are surfaced. Unlabelled prose is counted internally (unlabelledLyricCount) and never returned as lyric text.
@@ -1368,6 +1503,8 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     unalignedLyrics.push({ label: candidate.label, text });
   }
   if (unalignedNotShown) issues.push(`More than 40 labelled unaligned lyric lines; ${unalignedNotShown} more not shown.`);
+  // v36: octave flow runs on the rows before lyric keys and combined phrases are built, so combined phrases copy the resolved octaves.
+  const octaveFlow = applyOctaveFlowToPhrases(phrases, rowBreaks, notationOptions);
   // Stable row keys for manual lyrics (a hash of document and notation row, plus occurrence). Phrase ids change on every preparation.
   const keyCounts = new Map();
   for (const phrase of phrases) {
@@ -1423,7 +1560,7 @@ export function prepareLesson({ title, sourceText = '', ragaName, profile: expli
     }
   }
   issues.push('Prepared music is an editable draft. Confirm source register, timing and expression before relying on it.');
-  return { profile, phrases, issues: boundedIssues(issues), settings, sourceText, sahityaUnpaired, unalignedLyrics, unalignedNotShown, unlabelledLyricCount, unpairedLyricLikeCount, lowercaseMode: lowerMode };
+  return { profile, phrases, issues: boundedIssues(issues), settings, sourceText, sahityaUnpaired, unalignedLyrics, unalignedNotShown, unlabelledLyricCount, unpairedLyricLikeCount, lowercaseMode: lowerMode, dialect: { detected: dialect.detected, applied: dialect.applied, confidence: dialect.confidence, reasons: dialect.reasons }, octaveFlow: { applied: octaveFlow.applied, inferredCount: octaveFlow.inferredCount, explicitCount: octaveFlow.explicitCount } };
 }
 // A stored rest can be bridged by movement proposals unless it is marked explicitRest (real rests _ ; , written by parseNotation or
 // the native mapping). Sustain dashes carry sustain:true; legacy saved rests carry no flag and are bridged too. The rule reads only the

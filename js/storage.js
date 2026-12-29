@@ -115,6 +115,8 @@ function checkLyrics(phrase) {
     if (event.displayLetter !== undefined) fail(typeof event.displayLetter === 'string' && event.displayLetter.length >= 1 && event.displayLetter.length <= 8, 'Invalid display letter.');
     if (event.displayRole !== undefined) fail(['letter', 'sustain'].includes(event.displayRole), 'Invalid display role.');
     if (event.displayOnly !== undefined) fail(typeof event.displayOnly === 'boolean', 'Invalid display tile flag.');
+    // v36 B2: where the octave came from (explicit marker, inferred by the octave flow, default, or a saved override).
+    if (event.octaveSource !== undefined) fail(['explicit', 'inferred', 'default', 'override'].includes(event.octaveSource), 'Invalid event octave source.');
   }
 }
 function checkPhrases(phrases) {
@@ -151,6 +153,10 @@ export function validateLesson(lesson) {
   checkSettings(lesson.settings); checkPhrases(lesson.phrases); checkProfile(lesson.profile);
   // v33: the lowercase swara convention used to prepare this lesson. Lessons saved before v33 carry none; the default is 'display'.
   if (lesson.lowercaseMode !== undefined) fail(['auto', 'display', 'twelve'].includes(lesson.lowercaseMode), 'Invalid lowercase swara mode.');
+  // v36 B2: notation options and octave overrides (token key to integer octave from -2 to 2).
+  if (lesson.notationStyle !== undefined) fail(['auto', 'kriti', 'case-octave', 'equal'].includes(lesson.notationStyle), 'Invalid notation style.');
+  if (lesson.smartOctaveFlow !== undefined) fail(typeof lesson.smartOctaveFlow === 'boolean', 'Invalid smart octave flow setting.');
+  if (lesson.octaveOverrides !== undefined) fail(plain(lesson.octaveOverrides) && Object.keys(lesson.octaveOverrides).length <= 4096 && Object.entries(lesson.octaveOverrides).every(([key, value]) => key.length <= 1000 && Number.isInteger(value) && value >= -2 && value <= 2), 'Invalid octave overrides.');
   // v33f: explicit source roles keyed by 'note' or a file sha256; 'auto' is never stored. songSource is the derived Song source shown in the UI.
   // v33j: the saved reading carries no marker lines; its roles layout (marker value, kept-line position, anchor hash) is stored instead.
   if (lesson.sourceRoleLayout !== undefined) fail(Array.isArray(lesson.sourceRoleLayout) && lesson.sourceRoleLayout.length <= 500 && lesson.sourceRoleLayout.every(entry => plain(entry) && ['auto', 'song', 'kalpana', 'alapana', 'varisai', 'reference'].includes(entry.value) && Number.isSafeInteger(entry.before) && entry.before >= 0 && (entry.anchor === null || /^[0-9a-f]{8}$/.test(entry.anchor))), 'Invalid saved reading role layout.');
